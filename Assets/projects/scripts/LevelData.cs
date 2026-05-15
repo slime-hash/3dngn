@@ -1,0 +1,805 @@
+using System;
+using System.Collections.Generic;
+using UnityEngine;
+#if UNITY_EDITOR
+using UnityEditor;
+#endif
+
+public enum TileType
+{
+    Floor,
+    Void,
+    Ice,
+    Fragile
+}
+
+public enum WorldObjectType
+{
+    None,
+    IntactVase,
+    CrackedVase
+}
+
+[System.Serializable]
+public class TileEntry
+{
+    public Vector2Int position;
+    public TileType type;
+}
+
+[System.Serializable]
+public class WorldObjectEntry
+{
+    public Vector2Int position;
+    public WorldObjectType type;
+}
+
+public class RuntimeChunkSnapshot
+{
+    public int id;
+    public List<TileEntry> tiles = new List<TileEntry>();
+    public List<WorldObjectEntry> objects = new List<WorldObjectEntry>();
+    public List<RuntimeMovingPlatformSnapshot> movingPlatforms = new List<RuntimeMovingPlatformSnapshot>();
+}
+
+public class RuntimeMovingPlatformSnapshot
+{
+    public int id;
+    public MovingPlatformType platformType;
+    public float moveSpeed;
+    public List<Vector2Int> tileLocalCells = new List<Vector2Int>();
+    public List<Vector2Int> pathCells = new List<Vector2Int>();
+}
+
+public class LevelData : MonoBehaviour
+{
+    private class PlacedChunk
+    {
+        public int id;
+        public ChunkData chunk;
+        public Vector2Int offset;
+        public Vector2Int entryCell;
+        public Vector2Int exitCell;
+        public Vector2Int minCell;
+        public Vector2Int maxCell;
+        public Dictionary<Vector2Int, TileType> tileStates = new Dictionary<Vector2Int, TileType>();
+        public Dictionary<Vector2Int, WorldObjectType> objectStates = new Dictionary<Vector2Int, WorldObjectType>();
+        public List<RuntimeMovingPlatformSnapshot> movingPlatforms = new List<RuntimeMovingPlatformSnapshot>();
+    }
+
+    [Header("Chunk Runtime")]
+    [SerializeField] private bool generateFromChunksOnAwake = true;
+    [SerializeField] private string startChunkFolder = "Assets/projects/level/start";
+    [SerializeField] private string chunkFolder = "Assets/projects/level";
+    [SerializeField] private int runtimeChunkCount = 5;
+    [SerializeField] private bool allowChunkRepeats = true;
+    [SerializeField] private Vector2Int chunkJoinOffset = Vector2Int.up;
+    [SerializeField] private List<ChunkData> startChunkLibrary = new List<ChunkData>();
+    [SerializeField] private List<ChunkData> chunkLibrary = new List<ChunkData>();
+
+    [Header("Generated Level")]
+    public Vector2Int entryCell;
+    public Vector2Int exitCell;
+    public List<TileEntry> tiles = new List<TileEntry>();
+    public List<WorldObjectEntry> objects = new List<WorldObjectEntry>();
+
+    private readonly Dictionary<Vector2Int, VaseObstacle> runtimeVases = new Dictionary<Vector2Int, VaseObstacle>();
+    private readonly Dictionary<Vector2Int, FragileTile> runtimeFragileTiles = new Dictionary<Vector2Int, FragileTile>();
+    private readonly List<PlacedChunk> activeChunks = new List<PlacedChunk>();
+    private readonly List<ChunkData> runtimeChunkPool = new List<ChunkData>();
+    private int nextRuntimeChunkId = 1;
+    private int nextMovingPlatformId = 1;
+
+    public event Action<Vector2Int> TileRemoved;
+    public event Action LayoutChanged;
+    public event Action<int> ChunkRemoved;
+    public event Action<RuntimeChunkSnapshot> ChunkAdded;
+
+    public IReadOnlyList<ChunkData> ChunkLibrary => chunkLibrary;
+    public IReadOnlyList<ChunkData> StartChunkLibrary => startChunkLibrary;
+
+    private void Awake()
+    {
+#if UNITY_EDITOR
+        if (chunkLibrary.Count == 0 && startChunkLibrary.Count == 0)
+            RefreshChunkLibraryFromFolder();
+#endif
+
+        if (generateFromChunksOnAwake)
+            GenerateRuntimeLevel();
+    }
+
+    public TileType GetTile(Vector2Int pos)
+    {
+        for (int i = 0; i < tiles.Count; i++)
+            if (tiles[i].position == pos)
+                return tiles[i].type;
+
+        return TileType.Void;
+    }
+
+    public WorldObjectType GetObjectType(Vector2Int pos)
+    {
+        for (int i = 0; i < objects.Count; i++)
+            if (objects[i].position == pos)
+                return objects[i].type;
+
+        return WorldObjectType.None;
+    }
+
+    public void RegisterVase(Vector2Int pos, VaseObstacle vase)
+    {
+        runtimeVases[pos] = vase;
+    }
+
+    public void UnregisterVaseRuntime(Vector2Int pos, VaseObstacle vase)
+    {
+        if (runtimeVases.TryGetValue(pos, out VaseObstacle currentVase) && currentVase == vase)
+            runtimeVases.Remove(pos);
+    }
+
+    public void RemoveVase(Vector2Int pos)
+    {
+        RemoveObjectState(pos);
+        runtimeVases.Remove(pos);
+    }
+
+    public void MarkVaseCracked(Vector2Int pos)
+    {
+        UpdateObjectState(pos, WorldObjectType.CrackedVase);
+    }
+
+    public bool TryGetVase(Vector2Int pos, out VaseObstacle vase)
+    {
+        return runtimeVases.TryGetValue(pos, out vase);
+    }
+
+    public void RegisterFragileTile(Vector2Int pos, FragileTile fragileTile)
+    {
+        runtimeFragileTiles[pos] = fragileTile;
+    }
+
+    public void UnregisterFragileTileRuntime(Vector2Int pos, FragileTile fragileTile)
+    {
+        if (runtimeFragileTiles.TryGetValue(pos, out FragileTile currentTile) && currentTile == fragileTile)
+            runtimeFragileTiles.Remove(pos);
+    }
+
+    public void UnregisterFragileTile(Vector2Int pos, FragileTile fragileTile)
+    {
+        UnregisterFragileTileRuntime(pos, fragileTile);
+    }
+
+    public bool TryGetFragileTile(Vector2Int pos, out FragileTile fragileTile)
+    {
+        return runtimeFragileTiles.TryGetValue(pos, out fragileTile);
+    }
+
+    public void RemoveTile(Vector2Int pos)
+    {
+        UpdateTileState(pos, TileType.Void);
+        RemoveObjectState(pos);
+        TileRemoved?.Invoke(pos);
+    }
+
+    public void ClearRuntimeState()
+    {
+        runtimeVases.Clear();
+        runtimeFragileTiles.Clear();
+    }
+
+    public void LoadFromChunk(ChunkData chunk)
+    {
+        if (chunk == null)
+            return;
+
+        ClearRuntimeState();
+        activeChunks.Clear();
+        runtimeChunkPool.Clear();
+        nextRuntimeChunkId = 1;
+        nextMovingPlatformId = 1;
+        entryCell = chunk.EntryCell;
+        exitCell = chunk.ExitCell;
+
+        tiles.Clear();
+        for (int i = 0; i < chunk.Tiles.Count; i++)
+        {
+            ChunkTileData tile = chunk.Tiles[i];
+            tiles.Add(new TileEntry
+            {
+                position = tile.position,
+                type = tile.type
+            });
+        }
+
+        objects.Clear();
+        for (int i = 0; i < chunk.Objects.Count; i++)
+        {
+            ChunkObjectData obj = chunk.Objects[i];
+            objects.Add(new WorldObjectEntry
+            {
+                position = obj.position,
+                type = obj.type
+            });
+        }
+    }
+
+    [ContextMenu("Generate Runtime Level")]
+    public void GenerateRuntimeLevel()
+    {
+        ClearRuntimeState();
+        activeChunks.Clear();
+        runtimeChunkPool.Clear();
+        nextRuntimeChunkId = 1;
+        nextMovingPlatformId = 1;
+        RefillRuntimeChunkPool();
+
+        int desiredCount = Mathf.Max(1, runtimeChunkCount);
+        ChunkData startChunk = DrawStartChunk();
+        if (startChunk == null)
+            startChunk = DrawNextChunk();
+
+        if (startChunk != null)
+            AppendChunk(startChunk);
+
+        for (int i = activeChunks.Count; i < desiredCount; i++)
+        {
+            if (!AppendNextRuntimeChunk())
+                break;
+        }
+
+        RebuildLevelFromActiveChunks(true, true);
+    }
+
+    [ContextMenu("Reset Runtime Level")]
+    public void ResetRuntimeLevel()
+    {
+        GenerateRuntimeLevel();
+    }
+
+    public void BuildFromChunks(IList<ChunkData> selectedChunks)
+    {
+        ClearRuntimeState();
+        tiles.Clear();
+        objects.Clear();
+        entryCell = Vector2Int.zero;
+        exitCell = Vector2Int.zero;
+        activeChunks.Clear();
+        runtimeChunkPool.Clear();
+        nextRuntimeChunkId = 1;
+        nextMovingPlatformId = 1;
+
+        if (selectedChunks == null || selectedChunks.Count == 0)
+            return;
+
+        Dictionary<Vector2Int, TileType> tileMap = new Dictionary<Vector2Int, TileType>();
+        Dictionary<Vector2Int, WorldObjectType> objectMap = new Dictionary<Vector2Int, WorldObjectType>();
+
+        bool hasPlacedChunk = false;
+        Vector2Int previousExitCell = Vector2Int.zero;
+
+        for (int i = 0; i < selectedChunks.Count; i++)
+        {
+            ChunkData chunk = selectedChunks[i];
+            if (chunk == null)
+                continue;
+
+            Vector2Int offset = hasPlacedChunk
+                ? previousExitCell + chunkJoinOffset - chunk.EntryCell
+                : -chunk.EntryCell;
+
+            MergeChunk(chunk, offset, tileMap, objectMap);
+
+            Vector2Int chunkEntryCell = chunk.EntryCell + offset;
+            Vector2Int chunkExitCell = chunk.ExitCell + offset;
+
+            if (!hasPlacedChunk)
+            {
+                entryCell = chunkEntryCell;
+                hasPlacedChunk = true;
+            }
+
+            previousExitCell = chunkExitCell;
+            exitCell = chunkExitCell;
+        }
+
+        ApplyMaps(tileMap, objectMap);
+    }
+
+    public bool AdvanceWindowIfNeeded(Vector2Int playerCell)
+    {
+        if (activeChunks.Count == 0)
+            return false;
+
+        bool changed = false;
+        int currentChunkIndex = GetChunkIndexForCell(playerCell);
+        List<int> removedChunkIds = new List<int>();
+        List<RuntimeChunkSnapshot> addedChunkSnapshots = new List<RuntimeChunkSnapshot>();
+
+        while (currentChunkIndex >= 2 && activeChunks.Count > 0)
+        {
+            removedChunkIds.Add(activeChunks[0].id);
+            activeChunks.RemoveAt(0);
+            changed = true;
+
+            if (!AppendNextRuntimeChunk(out PlacedChunk newChunk))
+                break;
+
+            addedChunkSnapshots.Add(CreateSnapshot(newChunk));
+            currentChunkIndex = GetChunkIndexForCell(playerCell);
+        }
+
+        if (changed)
+        {
+            RebuildLevelFromActiveChunks(false, false);
+
+            for (int i = 0; i < removedChunkIds.Count; i++)
+                ChunkRemoved?.Invoke(removedChunkIds[i]);
+
+            for (int i = 0; i < addedChunkSnapshots.Count; i++)
+                ChunkAdded?.Invoke(addedChunkSnapshots[i]);
+        }
+
+        return changed;
+    }
+
+    private void MergeChunk(
+        ChunkData chunk,
+        Vector2Int offset,
+        Dictionary<Vector2Int, TileType> tileMap,
+        Dictionary<Vector2Int, WorldObjectType> objectMap)
+    {
+        for (int i = 0; i < chunk.Tiles.Count; i++)
+        {
+            ChunkTileData tile = chunk.Tiles[i];
+            tileMap[tile.position + offset] = tile.type;
+        }
+
+        for (int i = 0; i < chunk.Objects.Count; i++)
+        {
+            ChunkObjectData obj = chunk.Objects[i];
+            objectMap[obj.position + offset] = obj.type;
+        }
+    }
+
+    private List<ChunkData> SelectChunksForRuntime()
+    {
+        List<ChunkData> availableChunks = new List<ChunkData>();
+        for (int i = 0; i < chunkLibrary.Count; i++)
+        {
+            if (chunkLibrary[i] != null)
+                availableChunks.Add(chunkLibrary[i]);
+        }
+
+        List<ChunkData> result = new List<ChunkData>();
+        if (availableChunks.Count == 0)
+            return result;
+
+        int desiredCount = Mathf.Max(1, runtimeChunkCount);
+        List<ChunkData> pool = new List<ChunkData>(availableChunks);
+
+        while (result.Count < desiredCount)
+        {
+            if (pool.Count == 0)
+            {
+                if (!allowChunkRepeats)
+                    break;
+
+                pool.AddRange(availableChunks);
+            }
+
+            int index = UnityEngine.Random.Range(0, pool.Count);
+            result.Add(pool[index]);
+            pool.RemoveAt(index);
+        }
+
+        return result;
+    }
+
+    public List<RuntimeChunkSnapshot> GetActiveChunkSnapshots()
+    {
+        List<RuntimeChunkSnapshot> snapshots = new List<RuntimeChunkSnapshot>(activeChunks.Count);
+        for (int i = 0; i < activeChunks.Count; i++)
+            snapshots.Add(CreateSnapshot(activeChunks[i]));
+
+        return snapshots;
+    }
+
+    private void RebuildLevelFromActiveChunks(bool clearRuntimeObjects, bool notifyLayoutChanged)
+    {
+        if (clearRuntimeObjects)
+            ClearRuntimeState();
+
+        tiles.Clear();
+        objects.Clear();
+        entryCell = Vector2Int.zero;
+        exitCell = Vector2Int.zero;
+
+        Dictionary<Vector2Int, TileType> tileMap = new Dictionary<Vector2Int, TileType>();
+        Dictionary<Vector2Int, WorldObjectType> objectMap = new Dictionary<Vector2Int, WorldObjectType>();
+
+        for (int i = 0; i < activeChunks.Count; i++)
+        {
+            PlacedChunk placedChunk = activeChunks[i];
+            MergePlacedChunk(placedChunk, tileMap, objectMap);
+
+            if (i == 0)
+                entryCell = placedChunk.entryCell;
+
+            exitCell = placedChunk.exitCell;
+        }
+
+        ApplyMaps(tileMap, objectMap);
+
+        if (notifyLayoutChanged)
+            LayoutChanged?.Invoke();
+    }
+
+    private void ApplyMaps(
+        Dictionary<Vector2Int, TileType> tileMap,
+        Dictionary<Vector2Int, WorldObjectType> objectMap)
+    {
+        foreach (KeyValuePair<Vector2Int, TileType> pair in tileMap)
+        {
+            tiles.Add(new TileEntry
+            {
+                position = pair.Key,
+                type = pair.Value
+            });
+        }
+
+        foreach (KeyValuePair<Vector2Int, WorldObjectType> pair in objectMap)
+        {
+            objects.Add(new WorldObjectEntry
+            {
+                position = pair.Key,
+                type = pair.Value
+            });
+        }
+    }
+
+    private bool AppendNextRuntimeChunk()
+    {
+        return AppendNextRuntimeChunk(out _);
+    }
+
+    private bool AppendNextRuntimeChunk(out PlacedChunk appendedChunk)
+    {
+        appendedChunk = null;
+        ChunkData nextChunk = DrawNextChunk();
+        if (nextChunk == null)
+            return false;
+
+        appendedChunk = AppendChunk(nextChunk);
+
+        return true;
+    }
+
+    private PlacedChunk AppendChunk(ChunkData chunk)
+    {
+        Vector2Int offset = Vector2Int.zero;
+        if (activeChunks.Count == 0)
+            offset = -chunk.EntryCell;
+        else
+            offset = activeChunks[activeChunks.Count - 1].exitCell + chunkJoinOffset - chunk.EntryCell;
+
+        PlacedChunk appendedChunk = CreatePlacedChunk(chunk, offset);
+        activeChunks.Add(appendedChunk);
+        return appendedChunk;
+    }
+
+    private ChunkData DrawNextChunk()
+    {
+        if (runtimeChunkPool.Count == 0)
+        {
+            if (!allowChunkRepeats && activeChunks.Count > 0)
+                return null;
+
+            RefillRuntimeChunkPool();
+        }
+
+        if (runtimeChunkPool.Count == 0)
+            return null;
+
+        int index = UnityEngine.Random.Range(0, runtimeChunkPool.Count);
+        ChunkData chunk = runtimeChunkPool[index];
+        runtimeChunkPool.RemoveAt(index);
+        return chunk;
+    }
+
+    private ChunkData DrawStartChunk()
+    {
+        List<ChunkData> availableStartChunks = new List<ChunkData>();
+        for (int i = 0; i < startChunkLibrary.Count; i++)
+        {
+            if (startChunkLibrary[i] != null)
+                availableStartChunks.Add(startChunkLibrary[i]);
+        }
+
+        if (availableStartChunks.Count == 0)
+            return null;
+
+        int index = UnityEngine.Random.Range(0, availableStartChunks.Count);
+        return availableStartChunks[index];
+    }
+
+    private void RefillRuntimeChunkPool()
+    {
+        runtimeChunkPool.Clear();
+
+        for (int i = 0; i < chunkLibrary.Count; i++)
+        {
+            if (chunkLibrary[i] != null)
+                runtimeChunkPool.Add(chunkLibrary[i]);
+        }
+    }
+
+    private int GetChunkIndexForCell(Vector2Int cell)
+    {
+        for (int i = 0; i < activeChunks.Count; i++)
+        {
+            PlacedChunk placedChunk = activeChunks[i];
+            if (cell.x < placedChunk.minCell.x || cell.x > placedChunk.maxCell.x)
+                continue;
+
+            if (cell.y < placedChunk.minCell.y || cell.y > placedChunk.maxCell.y)
+                continue;
+
+            return i;
+        }
+
+        return -1;
+    }
+
+    private PlacedChunk CreatePlacedChunk(ChunkData chunk, Vector2Int offset)
+    {
+        PlacedChunk placedChunk = new PlacedChunk
+        {
+            id = nextRuntimeChunkId++,
+            chunk = chunk,
+            offset = offset,
+            entryCell = chunk.EntryCell + offset,
+            exitCell = chunk.ExitCell + offset,
+            minCell = chunk.MinCell + offset,
+            maxCell = chunk.MaxCell + offset
+        };
+
+        for (int i = 0; i < chunk.Tiles.Count; i++)
+        {
+            ChunkTileData tile = chunk.Tiles[i];
+            placedChunk.tileStates[tile.position + offset] = tile.type;
+        }
+
+        for (int i = 0; i < chunk.Objects.Count; i++)
+        {
+            ChunkObjectData obj = chunk.Objects[i];
+            placedChunk.objectStates[obj.position + offset] = obj.type;
+        }
+
+        for (int i = 0; i < chunk.MovingPlatforms.Count; i++)
+        {
+            MovingPlatformChunkData movingPlatform = chunk.MovingPlatforms[i];
+            RuntimeMovingPlatformSnapshot snapshot = new RuntimeMovingPlatformSnapshot
+            {
+                id = nextMovingPlatformId++,
+                platformType = movingPlatform.platformType,
+                moveSpeed = movingPlatform.moveSpeed
+            };
+
+            for (int j = 0; j < movingPlatform.tileLocalCells.Count; j++)
+                snapshot.tileLocalCells.Add(movingPlatform.tileLocalCells[j]);
+
+            for (int j = 0; j < movingPlatform.pathCells.Count; j++)
+                snapshot.pathCells.Add(movingPlatform.pathCells[j] + offset);
+
+            placedChunk.movingPlatforms.Add(snapshot);
+        }
+
+        return placedChunk;
+    }
+
+    private void MergePlacedChunk(
+        PlacedChunk placedChunk,
+        Dictionary<Vector2Int, TileType> tileMap,
+        Dictionary<Vector2Int, WorldObjectType> objectMap)
+    {
+        foreach (KeyValuePair<Vector2Int, TileType> pair in placedChunk.tileStates)
+        {
+            if (pair.Value != TileType.Void)
+                tileMap[pair.Key] = pair.Value;
+        }
+
+        foreach (KeyValuePair<Vector2Int, WorldObjectType> pair in placedChunk.objectStates)
+        {
+            if (pair.Value != WorldObjectType.None)
+                objectMap[pair.Key] = pair.Value;
+        }
+    }
+
+    private void UpdateTileState(Vector2Int pos, TileType tileType)
+    {
+        PlacedChunk placedChunk = FindPlacedChunk(pos);
+        if (placedChunk != null)
+        {
+            if (tileType == TileType.Void)
+                placedChunk.tileStates.Remove(pos);
+            else
+                placedChunk.tileStates[pos] = tileType;
+        }
+
+        for (int i = tiles.Count - 1; i >= 0; i--)
+        {
+            if (tiles[i].position != pos)
+                continue;
+
+            if (tileType == TileType.Void)
+                tiles.RemoveAt(i);
+            else
+                tiles[i].type = tileType;
+
+            return;
+        }
+
+        if (tileType != TileType.Void)
+        {
+            tiles.Add(new TileEntry
+            {
+                position = pos,
+                type = tileType
+            });
+        }
+    }
+
+    private void UpdateObjectState(Vector2Int pos, WorldObjectType objectType)
+    {
+        PlacedChunk placedChunk = FindPlacedChunk(pos);
+        if (placedChunk != null)
+        {
+            if (objectType == WorldObjectType.None)
+                placedChunk.objectStates.Remove(pos);
+            else
+                placedChunk.objectStates[pos] = objectType;
+        }
+
+        for (int i = objects.Count - 1; i >= 0; i--)
+        {
+            if (objects[i].position != pos)
+                continue;
+
+            if (objectType == WorldObjectType.None)
+                objects.RemoveAt(i);
+            else
+                objects[i].type = objectType;
+
+            return;
+        }
+
+        if (objectType != WorldObjectType.None)
+        {
+            objects.Add(new WorldObjectEntry
+            {
+                position = pos,
+                type = objectType
+            });
+        }
+    }
+
+    private void RemoveObjectState(Vector2Int pos)
+    {
+        UpdateObjectState(pos, WorldObjectType.None);
+    }
+
+    private RuntimeChunkSnapshot CreateSnapshot(PlacedChunk placedChunk)
+    {
+        RuntimeChunkSnapshot snapshot = new RuntimeChunkSnapshot
+        {
+            id = placedChunk.id
+        };
+
+        foreach (KeyValuePair<Vector2Int, TileType> pair in placedChunk.tileStates)
+        {
+            if (pair.Value == TileType.Void)
+                continue;
+
+            snapshot.tiles.Add(new TileEntry
+            {
+                position = pair.Key,
+                type = pair.Value
+            });
+        }
+
+        foreach (KeyValuePair<Vector2Int, WorldObjectType> pair in placedChunk.objectStates)
+        {
+            if (pair.Value == WorldObjectType.None)
+                continue;
+
+            snapshot.objects.Add(new WorldObjectEntry
+            {
+                position = pair.Key,
+                type = pair.Value
+            });
+        }
+
+        for (int i = 0; i < placedChunk.movingPlatforms.Count; i++)
+        {
+            RuntimeMovingPlatformSnapshot source = placedChunk.movingPlatforms[i];
+            RuntimeMovingPlatformSnapshot movingPlatform = new RuntimeMovingPlatformSnapshot
+            {
+                id = source.id,
+                platformType = source.platformType,
+                moveSpeed = source.moveSpeed
+            };
+
+            for (int j = 0; j < source.tileLocalCells.Count; j++)
+                movingPlatform.tileLocalCells.Add(source.tileLocalCells[j]);
+
+            for (int j = 0; j < source.pathCells.Count; j++)
+                movingPlatform.pathCells.Add(source.pathCells[j]);
+
+            snapshot.movingPlatforms.Add(movingPlatform);
+        }
+
+        return snapshot;
+    }
+
+    private PlacedChunk FindPlacedChunk(Vector2Int cell)
+    {
+        int chunkIndex = GetChunkIndexForCell(cell);
+        if (chunkIndex < 0 || chunkIndex >= activeChunks.Count)
+            return null;
+
+        return activeChunks[chunkIndex];
+    }
+
+#if UNITY_EDITOR
+    private void OnValidate()
+    {
+        RefreshChunkLibraryFromFolder();
+        runtimeChunkCount = Mathf.Max(1, runtimeChunkCount);
+    }
+
+    [ContextMenu("Refresh Chunk Library")]
+    private void RefreshChunkLibraryFromFolder()
+    {
+        startChunkLibrary = LoadChunksFromFolder(startChunkFolder);
+        chunkLibrary = LoadChunksFromFolder(chunkFolder, startChunkFolder);
+    }
+
+    private List<ChunkData> LoadChunksFromFolder(string folder, params string[] excludedFolders)
+    {
+        List<ChunkData> refreshedLibrary = new List<ChunkData>();
+
+        if (string.IsNullOrWhiteSpace(folder) || !AssetDatabase.IsValidFolder(folder))
+            return refreshedLibrary;
+
+        string[] guids = AssetDatabase.FindAssets("t:ChunkData", new[] { folder });
+
+        for (int i = 0; i < guids.Length; i++)
+        {
+            string path = AssetDatabase.GUIDToAssetPath(guids[i]);
+
+            bool isExcluded = false;
+            for (int j = 0; j < excludedFolders.Length; j++)
+            {
+                string excludedFolder = excludedFolders[j];
+                if (!string.IsNullOrWhiteSpace(excludedFolder) &&
+                    path.StartsWith(excludedFolder + "/", StringComparison.OrdinalIgnoreCase))
+                {
+                    isExcluded = true;
+                    break;
+                }
+            }
+
+            if (isExcluded)
+                continue;
+
+            ChunkData chunk = AssetDatabase.LoadAssetAtPath<ChunkData>(path);
+            if (chunk != null)
+                refreshedLibrary.Add(chunk);
+        }
+
+        refreshedLibrary.Sort((a, b) => string.CompareOrdinal(a.name, b.name));
+        return refreshedLibrary;
+    }
+#endif
+}
