@@ -4,11 +4,13 @@ using UnityEngine;
 public enum ChunkBrush
 {
     Floor,
+    Wood,
     Ice,
     Fragile,
     Void,
     IntactVase,
     CrackedVase,
+    Wall,
     Entry,
     Exit,
     EraseObject
@@ -33,15 +35,55 @@ public class ChunkObjectData
 {
     public Vector2Int position;
     public WorldObjectType type;
+    public GameObject prefab;
 }
 
 [System.Serializable]
 public class MovingPlatformChunkData
 {
     public MovingPlatformType platformType = MovingPlatformType.TriggeredOnce;
+    public TileType tileType = TileType.Floor;
     public float moveSpeed = 1f;
     public List<Vector2Int> tileLocalCells = new List<Vector2Int> { Vector2Int.zero };
     public List<Vector2Int> pathCells = new List<Vector2Int> { Vector2Int.zero };
+}
+
+[System.Serializable]
+public enum TrapGroupActionType
+{
+    Rotate,
+    Move
+}
+
+[System.Serializable]
+public class RotatingTrapStepData
+{
+    public TrapGroupActionType actionType = TrapGroupActionType.Rotate;
+    public float deltaAngle = 90f;
+    public float duration = 0.5f;
+    public Vector3 targetPosition;
+}
+
+[System.Serializable]
+public class RotatingTrapElementData
+{
+    public string name = "Element";
+    public Vector3 localPosition;
+}
+
+[System.Serializable]
+public class RotatingTrapGroupChunkData
+{
+    public string name = "Trap Group";
+    public GameObject prefab;
+    public Vector3 pivotPosition;
+    public float startAngle;
+    public bool loop = true;
+    public List<RotatingTrapElementData> elements = new List<RotatingTrapElementData>();
+    public List<RotatingTrapStepData> steps = new List<RotatingTrapStepData>
+    {
+        new RotatingTrapStepData()
+    };
 }
 
 [CreateAssetMenu(fileName = "ChunkData", menuName = "Levels/Chunk Data")]
@@ -53,6 +95,7 @@ public class ChunkData : ScriptableObject
     [SerializeField] private List<ChunkTileData> tiles = new List<ChunkTileData>();
     [SerializeField] private List<ChunkObjectData> objects = new List<ChunkObjectData>();
     [SerializeField] private List<MovingPlatformChunkData> movingPlatforms = new List<MovingPlatformChunkData>();
+    [SerializeField] private List<RotatingTrapGroupChunkData> rotatingTrapGroups = new List<RotatingTrapGroupChunkData>();
     [SerializeField] private bool coordinatesCentered = true;
 
     public Vector2Int GridSize
@@ -81,6 +124,7 @@ public class ChunkData : ScriptableObject
     public List<ChunkTileData> Tiles => tiles;
     public List<ChunkObjectData> Objects => objects;
     public List<MovingPlatformChunkData> MovingPlatforms => movingPlatforms;
+    public List<RotatingTrapGroupChunkData> RotatingTrapGroups => rotatingTrapGroups;
     public Vector2Int MinCell => new Vector2Int(-Mathf.FloorToInt(gridSize.x / 2f), -Mathf.FloorToInt(gridSize.y / 2f));
     public Vector2Int MaxCell => new Vector2Int(MinCell.x + gridSize.x - 1, MinCell.y + gridSize.y - 1);
 
@@ -126,6 +170,17 @@ public class ChunkData : ScriptableObject
         return false;
     }
 
+    public GameObject GetObjectPrefab(Vector2Int cell)
+    {
+        for (int i = 0; i < objects.Count; i++)
+        {
+            if (objects[i].position == cell)
+                return objects[i].prefab;
+        }
+
+        return null;
+    }
+
     public void SetTile(Vector2Int cell, TileType tileType)
     {
         if (!IsWithinBounds(cell))
@@ -156,7 +211,7 @@ public class ChunkData : ScriptableObject
         });
     }
 
-    public void SetObject(Vector2Int cell, WorldObjectType objectType)
+    public void SetObject(Vector2Int cell, WorldObjectType objectType, GameObject prefabOverride = null)
     {
         if (!IsWithinBounds(cell))
             return;
@@ -173,6 +228,7 @@ public class ChunkData : ScriptableObject
             }
 
             objects[i].type = objectType;
+            objects[i].prefab = objectType == WorldObjectType.Wall ? prefabOverride : null;
             return;
         }
 
@@ -182,7 +238,8 @@ public class ChunkData : ScriptableObject
         objects.Add(new ChunkObjectData
         {
             position = cell,
-            type = objectType
+            type = objectType,
+            prefab = objectType == WorldObjectType.Wall ? prefabOverride : null
         });
     }
 
@@ -195,6 +252,9 @@ public class ChunkData : ScriptableObject
         {
             case ChunkBrush.Floor:
                 SetTile(cell, TileType.Floor);
+                break;
+            case ChunkBrush.Wood:
+                SetTile(cell, TileType.Wood);
                 break;
             case ChunkBrush.Ice:
                 SetTile(cell, TileType.Ice);
@@ -213,6 +273,10 @@ public class ChunkData : ScriptableObject
             case ChunkBrush.CrackedVase:
                 EnsureWalkableTile(cell);
                 SetObject(cell, WorldObjectType.CrackedVase);
+                break;
+            case ChunkBrush.Wall:
+                EnsureWalkableTile(cell);
+                SetObject(cell, WorldObjectType.Wall);
                 break;
             case ChunkBrush.Entry:
                 EnsureWalkableTile(cell);
@@ -239,6 +303,7 @@ public class ChunkData : ScriptableObject
         tiles.Clear();
         objects.Clear();
         movingPlatforms.Clear();
+        rotatingTrapGroups.Clear();
         entryCell = Vector2Int.zero;
         exitCell = ClampToBounds(Vector2Int.zero);
     }
@@ -271,6 +336,7 @@ public class ChunkData : ScriptableObject
         ClampSpecialCells();
         RemoveOutOfBoundsData();
         ValidateMovingPlatforms();
+        ValidateRotatingTrapGroups();
     }
 
     private void MigrateToCenteredCoordinatesIfNeeded()
@@ -297,6 +363,8 @@ public class ChunkData : ScriptableObject
         {
             MovingPlatformChunkData movingPlatform = movingPlatforms[i];
             movingPlatform.moveSpeed = Mathf.Max(0.01f, movingPlatform.moveSpeed);
+            if (movingPlatform.tileType == TileType.Void)
+                movingPlatform.tileType = TileType.Floor;
 
             if (movingPlatform.tileLocalCells == null)
                 movingPlatform.tileLocalCells = new List<Vector2Int>();
@@ -310,6 +378,57 @@ public class ChunkData : ScriptableObject
 
             for (int j = 0; j < movingPlatform.pathCells.Count; j++)
                 movingPlatform.pathCells[j] = ClampToBounds(movingPlatform.pathCells[j]);
+        }
+    }
+
+    private void ValidateRotatingTrapGroups()
+    {
+        for (int i = 0; i < rotatingTrapGroups.Count; i++)
+        {
+            RotatingTrapGroupChunkData trapGroup = rotatingTrapGroups[i];
+            if (trapGroup == null)
+                continue;
+
+            if (string.IsNullOrWhiteSpace(trapGroup.name))
+                trapGroup.name = $"Trap Group {i + 1}";
+
+            if (trapGroup.elements == null)
+                trapGroup.elements = new List<RotatingTrapElementData>();
+            if (trapGroup.steps == null)
+                trapGroup.steps = new List<RotatingTrapStepData>();
+
+            for (int j = 0; j < trapGroup.elements.Count; j++)
+            {
+                RotatingTrapElementData element = trapGroup.elements[j];
+                if (element == null)
+                    continue;
+
+                if (string.IsNullOrWhiteSpace(element.name))
+                    element.name = $"Element {j + 1}";
+            }
+
+            if (trapGroup.steps.Count == 0)
+                trapGroup.steps.Add(new RotatingTrapStepData());
+
+            for (int j = 0; j < trapGroup.steps.Count; j++)
+            {
+                RotatingTrapStepData step = trapGroup.steps[j];
+                if (step == null)
+                {
+                    trapGroup.steps[j] = new RotatingTrapStepData();
+                    step = trapGroup.steps[j];
+                }
+
+                step.duration = Mathf.Max(0.01f, step.duration);
+
+                if (step.actionType == TrapGroupActionType.Move)
+                {
+                    step.targetPosition = new Vector3(
+                        step.targetPosition.x,
+                        step.targetPosition.y,
+                        step.targetPosition.z);
+                }
+            }
         }
     }
 }

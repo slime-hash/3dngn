@@ -5,8 +5,11 @@ using UnityEngine;
 public class MovingPlatformGroup : MonoBehaviour
 {
     [SerializeField] private MovingPlatformType platformType = MovingPlatformType.TriggeredOnce;
+    [SerializeField] private TileType tileType = TileType.Floor;
     [SerializeField] private List<Vector3> points = new List<Vector3>();
     [SerializeField] private float moveSpeed = 1f;
+    [SerializeField] private MovingPlatformTile floorTileTemplate;
+    [SerializeField] private MovingPlatformTile iceTileTemplate;
 
     private readonly List<MovingPlatformTile> spawnedTiles = new List<MovingPlatformTile>();
     private readonly Dictionary<Vector2Int, MovingPlatformTile> tilesByLocalCell = new Dictionary<Vector2Int, MovingPlatformTile>();
@@ -14,8 +17,11 @@ public class MovingPlatformGroup : MonoBehaviour
     private float cellSize = 1f;
     private Coroutine movementRoutine;
     private bool triggeredMoveStarted;
+    private int passengerCount;
 
     public MovingPlatformType PlatformType => platformType;
+    public TileType TileType => tileType;
+    public bool IsIcePlatform => tileType == TileType.Ice;
 
     public void Initialize(RuntimeMovingPlatformSnapshot snapshot, float gridCellSize)
     {
@@ -23,8 +29,10 @@ public class MovingPlatformGroup : MonoBehaviour
             return;
 
         platformType = snapshot.platformType;
+        tileType = snapshot.tileType;
         moveSpeed = Mathf.Max(0.01f, snapshot.moveSpeed);
         cellSize = gridCellSize;
+        passengerCount = 0;
 
         points.Clear();
         for (int i = 0; i < snapshot.pathCells.Count; i++)
@@ -58,7 +66,12 @@ public class MovingPlatformGroup : MonoBehaviour
 
     public void NotifyPassengerBoarded()
     {
+        passengerCount++;
+
         if (platformType != MovingPlatformType.TriggeredOnce || triggeredMoveStarted || points.Count < 2)
+            return;
+
+        if (IsIcePlatform)
             return;
 
         triggeredMoveStarted = true;
@@ -68,38 +81,136 @@ public class MovingPlatformGroup : MonoBehaviour
         movementRoutine = StartCoroutine(TriggeredMoveRoutine());
     }
 
-    private void BuildTiles(List<Vector2Int> tileLocalCells)
+    public void NotifyPassengerLeft()
     {
-        tilesByLocalCell.Clear();
-        spawnedTiles.Clear();
+        passengerCount = Mathf.Max(0, passengerCount - 1);
 
-        MovingPlatformTile template = GetComponentInChildren<MovingPlatformTile>(true);
-        if (template == null)
+        if (platformType != MovingPlatformType.TriggeredOnce || triggeredMoveStarted || points.Count < 2)
             return;
 
-        List<MovingPlatformTile> existingTiles = new List<MovingPlatformTile>(GetComponentsInChildren<MovingPlatformTile>(true));
-        for (int i = 1; i < existingTiles.Count; i++)
-        {
-            if (Application.isPlaying)
-                Destroy(existingTiles[i].gameObject);
-            else
-                DestroyImmediate(existingTiles[i].gameObject);
-        }
+        if (!IsIcePlatform || passengerCount > 0)
+            return;
 
-        if (tileLocalCells == null || tileLocalCells.Count == 0)
-            tileLocalCells = new List<Vector2Int> { Vector2Int.zero };
+        triggeredMoveStarted = true;
+        if (movementRoutine != null)
+            StopCoroutine(movementRoutine);
 
-        for (int i = 0; i < tileLocalCells.Count; i++)
-        {
-            MovingPlatformTile tile = i == 0
-                ? template
-                : Instantiate(template, transform);
-
-            tile.Initialize(this, tileLocalCells[i], cellSize);
-            tilesByLocalCell[tileLocalCells[i]] = tile;
-            spawnedTiles.Add(tile);
-        }
+        movementRoutine = StartCoroutine(TriggeredMoveRoutine());
     }
+
+    // private void BuildTiles(List<Vector2Int> tileLocalCells)
+    // {
+    //     tilesByLocalCell.Clear();
+    //     spawnedTiles.Clear();
+
+    //     MovingPlatformTile template = ResolveTileTemplate();
+    //     if (template == null)
+    //         return;
+
+    //     List<MovingPlatformTile> existingTiles = new List<MovingPlatformTile>(GetComponentsInChildren<MovingPlatformTile>(true));
+    //     for (int i = 0; i < existingTiles.Count; i++)
+    //     {
+    //         if (existingTiles[i] == template)
+    //             continue;
+
+    //         if (Application.isPlaying)
+    //             Destroy(existingTiles[i].gameObject);
+    //         else
+    //             DestroyImmediate(existingTiles[i].gameObject);
+    //     }
+
+    //     if (tileLocalCells == null || tileLocalCells.Count == 0)
+    //         tileLocalCells = new List<Vector2Int> { Vector2Int.zero };
+
+    //     for (int i = 0; i < tileLocalCells.Count; i++)
+    //     {
+    //         MovingPlatformTile tile = i == 0
+    //             ? template
+    //             : Instantiate(template, transform);
+
+    //         tile.gameObject.SetActive(true);
+    //         tile.Initialize(this, tileLocalCells[i], cellSize, tileType);
+    //         tilesByLocalCell[tileLocalCells[i]] = tile;
+    //         spawnedTiles.Add(tile);
+    //     }
+    // }
+
+    private void BuildTiles(List<Vector2Int> tileLocalCells)
+{
+    tilesByLocalCell.Clear();
+    spawnedTiles.Clear();
+
+    MovingPlatformTile template = ResolveTileTemplate();
+    if (template == null)
+        return;
+
+    List<MovingPlatformTile> existingTiles = new List<MovingPlatformTile>(GetComponentsInChildren<MovingPlatformTile>(true));
+    for (int i = 0; i < existingTiles.Count; i++)
+    {
+        if (existingTiles[i] == template)
+            continue;
+
+        if (Application.isPlaying)
+            Destroy(existingTiles[i].gameObject);
+        else
+            DestroyImmediate(existingTiles[i].gameObject);
+    }
+
+    if (tileLocalCells == null || tileLocalCells.Count == 0)
+        tileLocalCells = new List<Vector2Int> { Vector2Int.zero };
+
+    for (int i = 0; i < tileLocalCells.Count; i++)
+    {
+        MovingPlatformTile tile = Instantiate(template, transform);
+        tile.gameObject.SetActive(true);
+        tile.Initialize(this, tileLocalCells[i], cellSize, tileType);
+
+        tilesByLocalCell[tileLocalCells[i]] = tile;
+        spawnedTiles.Add(tile);
+    }
+}
+
+    // private MovingPlatformTile ResolveTileTemplate()
+    // {
+    //     if (floorTileTemplate == null)
+    //         floorTileTemplate = GetComponentInChildren<MovingPlatformTile>(true);
+
+    //     MovingPlatformTile template = IsIcePlatform && iceTileTemplate != null
+    //         ? iceTileTemplate
+    //         : floorTileTemplate;
+
+    //     if (template == null)
+    //         return null;
+
+    //     if (floorTileTemplate != null && floorTileTemplate != template)
+    //         floorTileTemplate.gameObject.SetActive(false);
+    //     if (iceTileTemplate != null && iceTileTemplate != template)
+    //         iceTileTemplate.gameObject.SetActive(false);
+
+    //     template.gameObject.SetActive(true);
+    //     return template;
+    // }
+
+    private MovingPlatformTile ResolveTileTemplate()
+{
+    if (floorTileTemplate == null)
+        floorTileTemplate = GetComponentInChildren<MovingPlatformTile>(true);
+
+    MovingPlatformTile template = IsIcePlatform && iceTileTemplate != null
+        ? iceTileTemplate
+        : floorTileTemplate;
+
+    if (template == null)
+        return null;
+
+    if (floorTileTemplate != null && floorTileTemplate != template)
+        floorTileTemplate.gameObject.SetActive(false);
+    if (iceTileTemplate != null && iceTileTemplate != template)
+        iceTileTemplate.gameObject.SetActive(false);
+
+    template.gameObject.SetActive(true);
+    return template;
+}
 
     private IEnumerator TriggeredMoveRoutine()
     {

@@ -33,10 +33,12 @@ MonoBehaviour:
   objects: []
   movingPlatforms:
   - platformType: 0
+    tileType: 4
     moveSpeed: 12
     tileLocalCells:
     - {x: 0, y: 0}
     pathCells:
     - {x: 0, y: 0}
     - {x: 0, y: 3}
+  rotatingTrapGroups: []
   coordinatesCentered: 1

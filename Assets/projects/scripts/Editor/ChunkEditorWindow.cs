@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using UnityEditor;
 using UnityEditor.SceneManagement;
 using UnityEngine;
@@ -13,6 +14,12 @@ public class ChunkEditorWindow : EditorWindow
     private bool showLegend = true;
     private Vector2 scrollPosition;
     private Vector2Int lastPaintedCell = new Vector2Int(int.MinValue, int.MinValue);
+    private Vector2Int hoveredCell;
+    private bool hasHoveredCell;
+    private int selectedTrapGroupIndex = -1;
+    private int selectedTrapElementIndex = -1;
+    private GameObject selectedWallPrefab;
+    private readonly List<bool> trapGroupFoldouts = new List<bool>();
 
     [MenuItem("Tools/Chunk Editor")]
     public static void Open()
@@ -25,6 +32,7 @@ public class ChunkEditorWindow : EditorWindow
         SceneView.duringSceneGui += OnSceneGUI;
         Selection.selectionChanged += OnSelectionChanged;
         TryAssignChunkFromSelection();
+        SyncTrapEditorState();
     }
 
     private void OnDisable()
@@ -36,6 +44,7 @@ public class ChunkEditorWindow : EditorWindow
     private void OnSelectionChanged()
     {
         TryAssignChunkFromSelection();
+        SyncTrapEditorState();
         Repaint();
     }
 
@@ -49,45 +58,10 @@ public class ChunkEditorWindow : EditorWindow
 
         using (new EditorGUI.DisabledScope(activeChunk == null))
         {
-            EditorGUI.BeginChangeCheck();
-            Vector2Int gridSize = EditorGUILayout.Vector2IntField("Grid Size", activeChunk != null ? activeChunk.GridSize : Vector2Int.one);
-            Vector2Int entryCell = EditorGUILayout.Vector2IntField("Entry Cell", activeChunk != null ? activeChunk.EntryCell : Vector2Int.zero);
-            Vector2Int exitCell = EditorGUILayout.Vector2IntField("Exit Cell", activeChunk != null ? activeChunk.ExitCell : Vector2Int.zero);
+            DrawChunkSettings();
 
-            if (EditorGUI.EndChangeCheck() && activeChunk != null)
-            {
-                Undo.RecordObject(activeChunk, "Edit Chunk Settings");
-                activeChunk.GridSize = gridSize;
-                activeChunk.EntryCell = entryCell;
-                activeChunk.ExitCell = exitCell;
-                MarkChunkDirty();
-            }
-
-            EditorGUILayout.Space(6f);
-            activeBrush = (ChunkBrush)EditorGUILayout.EnumPopup("Brush", activeBrush);
-            editMode = EditorGUILayout.Toggle("Edit Mode", editMode);
-            showLegend = EditorGUILayout.Toggle("Show Legend", showLegend);
-
-            EditorGUILayout.Space(8f);
-            EditorGUILayout.BeginHorizontal();
-
-            if (GUILayout.Button("Fill Floor"))
-                FillChunk(TileType.Floor);
-
-            if (GUILayout.Button("Clear All"))
-            {
-                if (EditorUtility.DisplayDialog("Clear Chunk", "Remove all tiles and objects from this chunk?", "Clear", "Cancel"))
-                {
-                    Undo.RecordObject(activeChunk, "Clear Chunk");
-                    activeChunk.ClearAll();
-                    MarkChunkDirty();
-                }
-            }
-
-            EditorGUILayout.EndHorizontal();
-
-            if (GUILayout.Button("Export To LevelData"))
-                ExportToLevelData();
+            EditorGUILayout.Space(12f);
+            DrawRotatingTrapEditor();
         }
 
         EditorGUILayout.Space(10f);
@@ -102,6 +76,10 @@ public class ChunkEditorWindow : EditorWindow
 
         DrawGrid();
         DrawChunkPreview();
+        DrawRotatingTrapPreview();
+        DrawSelectedTrapHandles();
+
+        hasHoveredCell = TryGetHoveredCell(Event.current.mousePosition, out hoveredCell);
 
         if (!editMode)
             return;
@@ -109,10 +87,13 @@ public class ChunkEditorWindow : EditorWindow
         HandleUtility.AddDefaultControl(GUIUtility.GetControlID(FocusType.Passive));
 
         Event currentEvent = Event.current;
-        if (!TryGetHoveredCell(currentEvent.mousePosition, out Vector2Int hoveredCell))
+        if (!hasHoveredCell)
             return;
 
         DrawHoverCell(hoveredCell);
+
+        if (GUIUtility.hotControl != 0)
+            return;
 
         if (currentEvent.type == EventType.MouseDown && currentEvent.button == 0 && !currentEvent.alt)
         {
@@ -134,6 +115,268 @@ public class ChunkEditorWindow : EditorWindow
         {
             lastPaintedCell = new Vector2Int(int.MinValue, int.MinValue);
         }
+    }
+
+    private void DrawChunkSettings()
+    {
+        EditorGUI.BeginChangeCheck();
+        Vector2Int gridSize = EditorGUILayout.Vector2IntField("Grid Size", activeChunk != null ? activeChunk.GridSize : Vector2Int.one);
+        Vector2Int entryCell = EditorGUILayout.Vector2IntField("Entry Cell", activeChunk != null ? activeChunk.EntryCell : Vector2Int.zero);
+        Vector2Int exitCell = EditorGUILayout.Vector2IntField("Exit Cell", activeChunk != null ? activeChunk.ExitCell : Vector2Int.zero);
+
+        if (EditorGUI.EndChangeCheck() && activeChunk != null)
+        {
+            Undo.RecordObject(activeChunk, "Edit Chunk Settings");
+            activeChunk.GridSize = gridSize;
+            activeChunk.EntryCell = entryCell;
+            activeChunk.ExitCell = exitCell;
+            MarkChunkDirty();
+        }
+
+        EditorGUILayout.Space(6f);
+        activeBrush = (ChunkBrush)EditorGUILayout.EnumPopup("Brush", activeBrush);
+        if (activeBrush == ChunkBrush.Wall)
+        {
+            selectedWallPrefab = (GameObject)EditorGUILayout.ObjectField("Wall Prefab", selectedWallPrefab, typeof(GameObject), false);
+            if (selectedWallPrefab == null)
+                EditorGUILayout.HelpBox("Assign a prefab before painting wall cells.", MessageType.Warning);
+        }
+
+        editMode = EditorGUILayout.Toggle("Edit Mode", editMode);
+        showLegend = EditorGUILayout.Toggle("Show Legend", showLegend);
+
+        EditorGUILayout.Space(8f);
+        EditorGUILayout.BeginHorizontal();
+
+        if (GUILayout.Button("Fill Floor"))
+            FillChunk(TileType.Floor);
+
+        if (GUILayout.Button("Clear All"))
+        {
+            if (EditorUtility.DisplayDialog("Clear Chunk", "Remove all tiles, objects and traps from this chunk?", "Clear", "Cancel"))
+            {
+                Undo.RecordObject(activeChunk, "Clear Chunk");
+                activeChunk.ClearAll();
+                SyncTrapEditorState();
+                MarkChunkDirty();
+            }
+        }
+
+        EditorGUILayout.EndHorizontal();
+
+        if (GUILayout.Button("Export To LevelData"))
+            ExportToLevelData();
+    }
+
+    private void DrawRotatingTrapEditor()
+    {
+        if (activeChunk == null)
+            return;
+
+        SyncTrapEditorState();
+
+        EditorGUILayout.LabelField("Trap Groups", EditorStyles.boldLabel);
+        EditorGUILayout.HelpBox(
+            "Each group is a parent pivot with child elements. Then add ordered actions. Action type can be Rotate or Move. Rotate uses signed delta angle. Move sends the whole parent group to a target position. Pause can be made with Rotate 0 or Move to the current position.",
+            MessageType.Info);
+
+        EditorGUILayout.BeginHorizontal();
+
+        if (GUILayout.Button("Add Trap At Hovered Cell"))
+            AddTrapGroup(hasHoveredCell ? new Vector3(hoveredCell.x, 0f, hoveredCell.y) : Vector3.zero);
+
+        if (GUILayout.Button("Add Trap At Origin"))
+            AddTrapGroup(Vector3.zero);
+
+        EditorGUILayout.EndHorizontal();
+
+        if (activeChunk.RotatingTrapGroups.Count == 0)
+        {
+            EditorGUILayout.LabelField("No rotating trap groups in this chunk.");
+            return;
+        }
+
+        int groupToRemove = -1;
+
+        for (int i = 0; i < activeChunk.RotatingTrapGroups.Count; i++)
+        {
+            RotatingTrapGroupChunkData trapGroup = activeChunk.RotatingTrapGroups[i];
+            if (trapGroup == null)
+                continue;
+
+            EditorGUILayout.BeginVertical(EditorStyles.helpBox);
+            EditorGUILayout.BeginHorizontal();
+
+            trapGroupFoldouts[i] = EditorGUILayout.Foldout(
+                trapGroupFoldouts[i],
+                string.IsNullOrWhiteSpace(trapGroup.name) ? $"Trap Group {i + 1}" : trapGroup.name,
+                true);
+
+            if (GUILayout.Button("Duplicate", GUILayout.Width(75f)))
+            {
+                DuplicateTrapGroup(i);
+                GUIUtility.ExitGUI();
+            }
+
+            if (GUILayout.Button("Pivot Handle", GUILayout.Width(95f)))
+            {
+                selectedTrapGroupIndex = i;
+                selectedTrapElementIndex = -1;
+                SceneView.RepaintAll();
+            }
+
+            if (GUILayout.Button("Delete", GUILayout.Width(65f)))
+                groupToRemove = i;
+
+            EditorGUILayout.EndHorizontal();
+
+            if (trapGroupFoldouts[i])
+                DrawTrapGroupFields(i, trapGroup);
+
+            EditorGUILayout.EndVertical();
+            EditorGUILayout.Space(4f);
+        }
+
+        if (groupToRemove >= 0)
+            RemoveTrapGroup(groupToRemove);
+    }
+
+    private void DrawTrapGroupFields(int groupIndex, RotatingTrapGroupChunkData trapGroup)
+    {
+        EditorGUI.BeginChangeCheck();
+        string name = EditorGUILayout.TextField("Name", trapGroup.name);
+        GameObject prefab = (GameObject)EditorGUILayout.ObjectField("Group Prefab", trapGroup.prefab, typeof(GameObject), false);
+        Vector3 pivotPosition = EditorGUILayout.Vector3Field("Pivot Position", trapGroup.pivotPosition);
+        float startAngle = EditorGUILayout.FloatField("Start Y Angle", trapGroup.startAngle);
+        bool loop = EditorGUILayout.Toggle("Loop", trapGroup.loop);
+
+        if (EditorGUI.EndChangeCheck())
+        {
+            Undo.RecordObject(activeChunk, "Edit Trap Group");
+            trapGroup.name = name;
+            trapGroup.prefab = prefab;
+            trapGroup.pivotPosition = pivotPosition;
+            trapGroup.startAngle = startAngle;
+            trapGroup.loop = loop;
+            MarkChunkDirty();
+        }
+
+        EditorGUILayout.Space(4f);
+        EditorGUILayout.LabelField("Child Elements", EditorStyles.boldLabel);
+
+        if (GUILayout.Button("Add Child Element"))
+            AddTrapElement(groupIndex);
+
+        int elementToRemove = -1;
+
+        for (int i = 0; i < trapGroup.elements.Count; i++)
+        {
+            RotatingTrapElementData element = trapGroup.elements[i];
+            if (element == null)
+                continue;
+
+            EditorGUILayout.BeginVertical(EditorStyles.helpBox);
+            EditorGUILayout.BeginHorizontal();
+            EditorGUILayout.LabelField(string.IsNullOrWhiteSpace(element.name) ? $"Element {i + 1}" : element.name, EditorStyles.miniBoldLabel);
+
+            if (GUILayout.Button("Element Handle", GUILayout.Width(105f)))
+            {
+                selectedTrapGroupIndex = groupIndex;
+                selectedTrapElementIndex = i;
+                SceneView.RepaintAll();
+            }
+
+            if (GUILayout.Button("Delete", GUILayout.Width(65f)))
+                elementToRemove = i;
+
+            EditorGUILayout.EndHorizontal();
+
+            EditorGUI.BeginChangeCheck();
+            string elementName = EditorGUILayout.TextField("Name", element.name);
+            Vector3 localPosition = EditorGUILayout.Vector3Field("Local Position", element.localPosition);
+
+            if (EditorGUI.EndChangeCheck())
+            {
+                Undo.RecordObject(activeChunk, "Edit Trap Element");
+                element.name = elementName;
+                element.localPosition = localPosition;
+                MarkChunkDirty();
+            }
+
+            EditorGUILayout.EndVertical();
+        }
+
+        if (elementToRemove >= 0)
+            RemoveTrapElement(groupIndex, elementToRemove);
+
+        EditorGUILayout.Space(4f);
+        EditorGUILayout.LabelField("Actions", EditorStyles.boldLabel);
+
+        EditorGUILayout.BeginHorizontal();
+
+        if (GUILayout.Button("Add Rotate Action"))
+            AddTrapStep(groupIndex, TrapGroupActionType.Rotate);
+
+        if (GUILayout.Button("Add Move Action"))
+            AddTrapStep(groupIndex, TrapGroupActionType.Move);
+
+        EditorGUILayout.EndHorizontal();
+
+        int stepToRemove = -1;
+
+        for (int i = 0; i < trapGroup.steps.Count; i++)
+        {
+            RotatingTrapStepData step = trapGroup.steps[i];
+            if (step == null)
+                continue;
+
+            EditorGUILayout.BeginVertical(EditorStyles.helpBox);
+            EditorGUI.BeginChangeCheck();
+            float duration = EditorGUILayout.FloatField("Duration", step.duration);
+            TrapGroupActionType actionType = (TrapGroupActionType)EditorGUILayout.EnumPopup($"Action {i + 1}", step.actionType);
+
+            if (EditorGUI.EndChangeCheck())
+            {
+                Undo.RecordObject(activeChunk, "Edit Trap Step");
+                step.actionType = actionType;
+                step.duration = Mathf.Max(0.01f, duration);
+                MarkChunkDirty();
+            }
+
+            if (step.actionType == TrapGroupActionType.Rotate)
+            {
+                EditorGUI.BeginChangeCheck();
+                float deltaAngle = EditorGUILayout.FloatField("Delta Angle", step.deltaAngle);
+                if (EditorGUI.EndChangeCheck())
+                {
+                    Undo.RecordObject(activeChunk, "Edit Rotate Action");
+                    step.deltaAngle = deltaAngle;
+                    MarkChunkDirty();
+                }
+            }
+            else
+            {
+                EditorGUI.BeginChangeCheck();
+                Vector3 targetPosition = EditorGUILayout.Vector3Field("Target Position", step.targetPosition);
+                if (EditorGUI.EndChangeCheck())
+                {
+                    Undo.RecordObject(activeChunk, "Edit Move Action");
+                    step.targetPosition = targetPosition;
+                    MarkChunkDirty();
+                }
+            }
+
+            EditorGUILayout.BeginHorizontal();
+            if (GUILayout.Button("Delete", GUILayout.Width(65f)))
+                stepToRemove = i;
+            GUILayout.FlexibleSpace();
+            EditorGUILayout.EndHorizontal();
+
+            EditorGUILayout.EndVertical();
+        }
+
+        if (stepToRemove >= 0)
+            RemoveTrapStep(groupIndex, stepToRemove);
     }
 
     private void DrawGrid()
@@ -181,6 +424,92 @@ public class ChunkEditorWindow : EditorWindow
         DrawSpecialMarker(activeChunk.ExitCell, "OUT", new Color(1f, 0.3f, 0.3f, 1f));
     }
 
+    private void DrawRotatingTrapPreview()
+    {
+        if (activeChunk == null)
+            return;
+
+        for (int i = 0; i < activeChunk.RotatingTrapGroups.Count; i++)
+        {
+            RotatingTrapGroupChunkData trapGroup = activeChunk.RotatingTrapGroups[i];
+            if (trapGroup == null)
+                continue;
+
+            Vector3 pivot = trapGroup.pivotPosition;
+            Handles.color = i == selectedTrapGroupIndex ? Color.yellow : new Color(1f, 0.45f, 0.1f, 1f);
+            Handles.DrawWireDisc(pivot + Vector3.up * 0.03f, Vector3.up, 0.22f);
+            Handles.Label(pivot + Vector3.up * 0.03f, string.IsNullOrWhiteSpace(trapGroup.name) ? $"Trap {i + 1}" : trapGroup.name);
+
+            Quaternion startRotation = Quaternion.Euler(0f, trapGroup.startAngle, 0f);
+            for (int j = 0; j < trapGroup.elements.Count; j++)
+            {
+                RotatingTrapElementData element = trapGroup.elements[j];
+                if (element == null)
+                    continue;
+
+                Vector3 elementPosition = pivot + startRotation * element.localPosition;
+                Handles.color = new Color(1f, 0.2f, 0.2f, 0.9f);
+                Handles.DrawDottedLine(pivot + Vector3.up * 0.03f, elementPosition + Vector3.up * 0.03f, 4f);
+                Handles.DrawSolidDisc(elementPosition + Vector3.up * 0.03f, Vector3.up, 0.11f);
+
+                if (selectedTrapGroupIndex == i && selectedTrapElementIndex == j)
+                    Handles.DrawWireDisc(elementPosition + Vector3.up * 0.05f, Vector3.up, 0.18f);
+            }
+
+            Vector3 currentPivot = pivot;
+            for (int j = 0; j < trapGroup.steps.Count; j++)
+            {
+                RotatingTrapStepData step = trapGroup.steps[j];
+                if (step == null || step.actionType != TrapGroupActionType.Move)
+                    continue;
+
+                Handles.color = new Color(0.35f, 1f, 0.45f, 0.85f);
+                Handles.DrawDottedLine(currentPivot + Vector3.up * 0.06f, step.targetPosition + Vector3.up * 0.06f, 5f);
+                Handles.DrawWireDisc(step.targetPosition + Vector3.up * 0.06f, Vector3.up, 0.14f);
+                Handles.Label(step.targetPosition + Vector3.up * 0.06f, $"M{j + 1}");
+                currentPivot = step.targetPosition;
+            }
+        }
+    }
+
+    private void DrawSelectedTrapHandles()
+    {
+        if (activeChunk == null || selectedTrapGroupIndex < 0 || selectedTrapGroupIndex >= activeChunk.RotatingTrapGroups.Count)
+            return;
+
+        RotatingTrapGroupChunkData trapGroup = activeChunk.RotatingTrapGroups[selectedTrapGroupIndex];
+        if (trapGroup == null)
+            return;
+
+        EditorGUI.BeginChangeCheck();
+        Vector3 newPivot = Handles.PositionHandle(trapGroup.pivotPosition, Quaternion.identity);
+        if (EditorGUI.EndChangeCheck())
+        {
+            Undo.RecordObject(activeChunk, "Move Trap Pivot");
+            trapGroup.pivotPosition = newPivot;
+            MarkChunkDirty();
+        }
+
+        if (selectedTrapElementIndex < 0 || selectedTrapElementIndex >= trapGroup.elements.Count)
+            return;
+
+        RotatingTrapElementData element = trapGroup.elements[selectedTrapElementIndex];
+        if (element == null)
+            return;
+
+        Quaternion startRotation = Quaternion.Euler(0f, trapGroup.startAngle, 0f);
+        Vector3 worldElementPosition = trapGroup.pivotPosition + startRotation * element.localPosition;
+
+        EditorGUI.BeginChangeCheck();
+        Vector3 newWorldElementPosition = Handles.PositionHandle(worldElementPosition, Quaternion.identity);
+        if (EditorGUI.EndChangeCheck())
+        {
+            Undo.RecordObject(activeChunk, "Move Trap Element");
+            element.localPosition = Quaternion.Inverse(startRotation) * (newWorldElementPosition - trapGroup.pivotPosition);
+            MarkChunkDirty();
+        }
+    }
+
     private void DrawHoverCell(Vector2Int cell)
     {
         DrawFilledCell(cell, new Color(1f, 1f, 0f, 0.18f));
@@ -194,8 +523,21 @@ public class ChunkEditorWindow : EditorWindow
         if (activeChunk == null || !activeChunk.IsWithinBounds(cell))
             return;
 
+        if (activeBrush == ChunkBrush.Wall && selectedWallPrefab == null)
+            return;
+
         Undo.RecordObject(activeChunk, $"Paint Chunk Cell {cell.x},{cell.y}");
-        activeChunk.ApplyBrush(cell, activeBrush);
+
+        if (activeBrush == ChunkBrush.Wall)
+        {
+            activeChunk.EnsureWalkableTile(cell);
+            activeChunk.SetObject(cell, WorldObjectType.Wall, selectedWallPrefab);
+        }
+        else
+        {
+            activeChunk.ApplyBrush(cell, activeBrush);
+        }
+
         MarkChunkDirty();
         Repaint();
         SceneView.RepaintAll();
@@ -251,8 +593,8 @@ public class ChunkEditorWindow : EditorWindow
             "2. Select it or drag it into Active Chunk.\n" +
             "3. Enable Edit Mode and paint in Scene View with left mouse.\n" +
             "4. Chunk coordinates are centered around 0,0.\n" +
-            "5. Runtime LevelData now reads ChunkData assets from Assets/projects/level automatically.\n" +
-            "6. Export To LevelData is optional and only useful for manual preview.",
+            "5. Trap groups are authored as parent pivots with child elements and ordered actions.\n" +
+            "6. Export To LevelData is useful for manual runtime preview, including moving platforms and trap groups.",
             MessageType.Info);
 
         if (!showLegend)
@@ -260,8 +602,9 @@ public class ChunkEditorWindow : EditorWindow
 
         EditorGUILayout.Space(4f);
         EditorGUILayout.LabelField("Legend", EditorStyles.boldLabel);
-        EditorGUILayout.LabelField("Floor: gray, Ice: cyan, Fragile: orange");
-        EditorGUILayout.LabelField("Vases: white label V / Cracked vase: VC");
+        EditorGUILayout.LabelField("Floor: gray, Wood: brown, Ice: cyan, Fragile: dark gray");
+        EditorGUILayout.LabelField("Vases: white label V / Cracked vase: VC / Wall: W");
+        EditorGUILayout.LabelField("Trap elements: red markers");
         EditorGUILayout.LabelField("Entry: green IN, Exit: red OUT");
     }
 
@@ -293,8 +636,20 @@ public class ChunkEditorWindow : EditorWindow
 
     private void DrawObjectMarker(Vector2Int cell, WorldObjectType objectType)
     {
-        Color color = objectType == WorldObjectType.CrackedVase ? new Color(1f, 0.7f, 0.2f, 1f) : Color.white;
-        string label = objectType == WorldObjectType.CrackedVase ? "VC" : "V";
+        Color color = Color.white;
+        string label = "V";
+
+        if (objectType == WorldObjectType.CrackedVase)
+        {
+            color = new Color(1f, 0.7f, 0.2f, 1f);
+            label = "VC";
+        }
+        else if (objectType == WorldObjectType.Wall)
+        {
+            color = new Color(0.75f, 0.75f, 0.75f, 1f);
+            label = "W";
+        }
+
         DrawSpecialMarker(cell, label, color);
     }
 
@@ -329,6 +684,8 @@ public class ChunkEditorWindow : EditorWindow
         {
             case TileType.Floor:
                 return new Color(0f, 0f, 0f, 0.7f);
+            case TileType.Wood:
+                return new Color(0.52f, 0.32f, 0.16f, 0.78f);
             case TileType.Ice:
                 return new Color(0.2f, 0.85f, 1f, 0.45f);
             case TileType.Fragile:
@@ -338,15 +695,210 @@ public class ChunkEditorWindow : EditorWindow
         }
     }
 
+    private void AddTrapGroup(Vector3 pivotPosition)
+    {
+        if (activeChunk == null)
+            return;
+
+        Undo.RecordObject(activeChunk, "Add Trap Group");
+        activeChunk.RotatingTrapGroups.Add(new RotatingTrapGroupChunkData
+        {
+            name = $"Trap Group {activeChunk.RotatingTrapGroups.Count + 1}",
+            pivotPosition = pivotPosition,
+            elements = new List<RotatingTrapElementData>
+            {
+                new RotatingTrapElementData()
+            },
+            steps = new List<RotatingTrapStepData>
+            {
+                new RotatingTrapStepData()
+            }
+        });
+
+        SyncTrapEditorState();
+        selectedTrapGroupIndex = activeChunk.RotatingTrapGroups.Count - 1;
+        selectedTrapElementIndex = -1;
+        trapGroupFoldouts[selectedTrapGroupIndex] = true;
+        MarkChunkDirty();
+        SceneView.RepaintAll();
+    }
+
+    private void RemoveTrapGroup(int groupIndex)
+    {
+        if (activeChunk == null || groupIndex < 0 || groupIndex >= activeChunk.RotatingTrapGroups.Count)
+            return;
+
+        Undo.RecordObject(activeChunk, "Remove Trap Group");
+        activeChunk.RotatingTrapGroups.RemoveAt(groupIndex);
+        SyncTrapEditorState();
+        MarkChunkDirty();
+        SceneView.RepaintAll();
+    }
+
+    private void AddTrapElement(int groupIndex)
+    {
+        if (activeChunk == null || groupIndex < 0 || groupIndex >= activeChunk.RotatingTrapGroups.Count)
+            return;
+
+        Undo.RecordObject(activeChunk, "Add Trap Element");
+        activeChunk.RotatingTrapGroups[groupIndex].elements.Add(new RotatingTrapElementData
+        {
+            name = $"Element {activeChunk.RotatingTrapGroups[groupIndex].elements.Count + 1}"
+        });
+        selectedTrapGroupIndex = groupIndex;
+        selectedTrapElementIndex = activeChunk.RotatingTrapGroups[groupIndex].elements.Count - 1;
+        MarkChunkDirty();
+        SceneView.RepaintAll();
+    }
+
+    private void DuplicateTrapGroup(int groupIndex)
+    {
+        if (activeChunk == null || groupIndex < 0 || groupIndex >= activeChunk.RotatingTrapGroups.Count)
+            return;
+
+        RotatingTrapGroupChunkData source = activeChunk.RotatingTrapGroups[groupIndex];
+        if (source == null)
+            return;
+
+        Undo.RecordObject(activeChunk, "Duplicate Trap Group");
+
+        RotatingTrapGroupChunkData clone = new RotatingTrapGroupChunkData
+        {
+            name = $"{source.name} Copy",
+            prefab = source.prefab,
+            pivotPosition = source.pivotPosition,
+            startAngle = source.startAngle,
+            loop = source.loop,
+            elements = new List<RotatingTrapElementData>(),
+            steps = new List<RotatingTrapStepData>()
+        };
+
+        for (int i = 0; i < source.elements.Count; i++)
+        {
+            RotatingTrapElementData element = source.elements[i];
+            if (element == null)
+                continue;
+
+            clone.elements.Add(new RotatingTrapElementData
+            {
+                name = element.name,
+                localPosition = element.localPosition
+            });
+        }
+
+        for (int i = 0; i < source.steps.Count; i++)
+        {
+            RotatingTrapStepData step = source.steps[i];
+            if (step == null)
+                continue;
+
+            clone.steps.Add(new RotatingTrapStepData
+            {
+                actionType = step.actionType,
+                deltaAngle = step.deltaAngle,
+                duration = step.duration,
+                targetPosition = step.targetPosition
+            });
+        }
+
+        activeChunk.RotatingTrapGroups.Add(clone);
+        SyncTrapEditorState();
+        selectedTrapGroupIndex = activeChunk.RotatingTrapGroups.Count - 1;
+        selectedTrapElementIndex = -1;
+        trapGroupFoldouts[selectedTrapGroupIndex] = true;
+        MarkChunkDirty();
+        SceneView.RepaintAll();
+    }
+
+    private void RemoveTrapElement(int groupIndex, int elementIndex)
+    {
+        if (activeChunk == null || groupIndex < 0 || groupIndex >= activeChunk.RotatingTrapGroups.Count)
+            return;
+
+        List<RotatingTrapElementData> elements = activeChunk.RotatingTrapGroups[groupIndex].elements;
+        if (elementIndex < 0 || elementIndex >= elements.Count)
+            return;
+
+        Undo.RecordObject(activeChunk, "Remove Trap Element");
+        elements.RemoveAt(elementIndex);
+
+        if (selectedTrapGroupIndex == groupIndex && selectedTrapElementIndex == elementIndex)
+            selectedTrapElementIndex = -1;
+
+        MarkChunkDirty();
+        SceneView.RepaintAll();
+    }
+
+    private void AddTrapStep(int groupIndex, TrapGroupActionType actionType)
+    {
+        if (activeChunk == null || groupIndex < 0 || groupIndex >= activeChunk.RotatingTrapGroups.Count)
+            return;
+
+        Undo.RecordObject(activeChunk, "Add Trap Step");
+        activeChunk.RotatingTrapGroups[groupIndex].steps.Add(new RotatingTrapStepData
+        {
+            actionType = actionType,
+            targetPosition = activeChunk.RotatingTrapGroups[groupIndex].pivotPosition
+        });
+        MarkChunkDirty();
+    }
+
+    private void RemoveTrapStep(int groupIndex, int stepIndex)
+    {
+        if (activeChunk == null || groupIndex < 0 || groupIndex >= activeChunk.RotatingTrapGroups.Count)
+            return;
+
+        List<RotatingTrapStepData> steps = activeChunk.RotatingTrapGroups[groupIndex].steps;
+        if (stepIndex < 0 || stepIndex >= steps.Count || steps.Count == 1)
+            return;
+
+        Undo.RecordObject(activeChunk, "Remove Trap Step");
+        steps.RemoveAt(stepIndex);
+        MarkChunkDirty();
+    }
+
     private void TryAssignChunkFromSelection()
     {
         if (Selection.activeObject is ChunkData chunk)
             activeChunk = chunk;
     }
 
+    private void SyncTrapEditorState()
+    {
+        int groupCount = activeChunk != null ? activeChunk.RotatingTrapGroups.Count : 0;
+
+        while (trapGroupFoldouts.Count < groupCount)
+            trapGroupFoldouts.Add(true);
+
+        while (trapGroupFoldouts.Count > groupCount)
+            trapGroupFoldouts.RemoveAt(trapGroupFoldouts.Count - 1);
+
+        if (groupCount == 0)
+        {
+            selectedTrapGroupIndex = -1;
+            selectedTrapElementIndex = -1;
+            return;
+        }
+
+        selectedTrapGroupIndex = Mathf.Clamp(selectedTrapGroupIndex, -1, groupCount - 1);
+
+        if (selectedTrapGroupIndex < 0)
+        {
+            selectedTrapElementIndex = -1;
+            return;
+        }
+
+        List<RotatingTrapElementData> elements = activeChunk.RotatingTrapGroups[selectedTrapGroupIndex].elements;
+        if (elements == null || elements.Count == 0)
+            selectedTrapElementIndex = -1;
+        else
+            selectedTrapElementIndex = Mathf.Clamp(selectedTrapElementIndex, -1, elements.Count - 1);
+    }
+
     private void MarkChunkDirty()
     {
         EditorUtility.SetDirty(activeChunk);
         AssetDatabase.SaveAssets();
+        Repaint();
     }
 }

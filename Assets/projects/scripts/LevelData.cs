@@ -10,14 +10,16 @@ public enum TileType
     Floor,
     Void,
     Ice,
-    Fragile
+    Fragile,
+    Wood
 }
 
 public enum WorldObjectType
 {
     None,
     IntactVase,
-    CrackedVase
+    CrackedVase,
+    Wall
 }
 
 [System.Serializable]
@@ -32,6 +34,7 @@ public class WorldObjectEntry
 {
     public Vector2Int position;
     public WorldObjectType type;
+    public GameObject prefab;
 }
 
 public class RuntimeChunkSnapshot
@@ -40,19 +43,53 @@ public class RuntimeChunkSnapshot
     public List<TileEntry> tiles = new List<TileEntry>();
     public List<WorldObjectEntry> objects = new List<WorldObjectEntry>();
     public List<RuntimeMovingPlatformSnapshot> movingPlatforms = new List<RuntimeMovingPlatformSnapshot>();
+    public List<RuntimeRotatingTrapGroupSnapshot> rotatingTrapGroups = new List<RuntimeRotatingTrapGroupSnapshot>();
 }
 
 public class RuntimeMovingPlatformSnapshot
 {
     public int id;
     public MovingPlatformType platformType;
+    public TileType tileType;
     public float moveSpeed;
     public List<Vector2Int> tileLocalCells = new List<Vector2Int>();
     public List<Vector2Int> pathCells = new List<Vector2Int>();
 }
 
+public class RuntimeRotatingTrapGroupSnapshot
+{
+    public int id;
+    public string name;
+    public GameObject prefab;
+    public Vector3 pivotPosition;
+    public float startAngle;
+    public bool loop;
+    public List<RuntimeRotatingTrapElementSnapshot> elements = new List<RuntimeRotatingTrapElementSnapshot>();
+    public List<RuntimeRotatingTrapStepSnapshot> steps = new List<RuntimeRotatingTrapStepSnapshot>();
+}
+
+public class RuntimeRotatingTrapElementSnapshot
+{
+    public string name;
+    public Vector3 localPosition;
+}
+
+public class RuntimeRotatingTrapStepSnapshot
+{
+    public TrapGroupActionType actionType;
+    public float deltaAngle;
+    public float duration;
+    public Vector3 targetPosition;
+}
+
 public class LevelData : MonoBehaviour
 {
+    private class RuntimeObjectState
+    {
+        public WorldObjectType type;
+        public GameObject prefab;
+    }
+
     private class PlacedChunk
     {
         public int id;
@@ -63,8 +100,9 @@ public class LevelData : MonoBehaviour
         public Vector2Int minCell;
         public Vector2Int maxCell;
         public Dictionary<Vector2Int, TileType> tileStates = new Dictionary<Vector2Int, TileType>();
-        public Dictionary<Vector2Int, WorldObjectType> objectStates = new Dictionary<Vector2Int, WorldObjectType>();
+        public Dictionary<Vector2Int, RuntimeObjectState> objectStates = new Dictionary<Vector2Int, RuntimeObjectState>();
         public List<RuntimeMovingPlatformSnapshot> movingPlatforms = new List<RuntimeMovingPlatformSnapshot>();
+        public List<RuntimeRotatingTrapGroupSnapshot> rotatingTrapGroups = new List<RuntimeRotatingTrapGroupSnapshot>();
     }
 
     [Header("Chunk Runtime")]
@@ -89,6 +127,7 @@ public class LevelData : MonoBehaviour
     private readonly List<ChunkData> runtimeChunkPool = new List<ChunkData>();
     private int nextRuntimeChunkId = 1;
     private int nextMovingPlatformId = 1;
+    private int nextRotatingTrapId = 1;
 
     public event Action<Vector2Int> TileRemoved;
     public event Action LayoutChanged;
@@ -198,30 +237,9 @@ public class LevelData : MonoBehaviour
         runtimeChunkPool.Clear();
         nextRuntimeChunkId = 1;
         nextMovingPlatformId = 1;
-        entryCell = chunk.EntryCell;
-        exitCell = chunk.ExitCell;
-
-        tiles.Clear();
-        for (int i = 0; i < chunk.Tiles.Count; i++)
-        {
-            ChunkTileData tile = chunk.Tiles[i];
-            tiles.Add(new TileEntry
-            {
-                position = tile.position,
-                type = tile.type
-            });
-        }
-
-        objects.Clear();
-        for (int i = 0; i < chunk.Objects.Count; i++)
-        {
-            ChunkObjectData obj = chunk.Objects[i];
-            objects.Add(new WorldObjectEntry
-            {
-                position = obj.position,
-                type = obj.type
-            });
-        }
+        nextRotatingTrapId = 1;
+        activeChunks.Add(CreatePlacedChunk(chunk, Vector2Int.zero));
+        RebuildLevelFromActiveChunks(true, false);
     }
 
     [ContextMenu("Generate Runtime Level")]
@@ -232,6 +250,7 @@ public class LevelData : MonoBehaviour
         runtimeChunkPool.Clear();
         nextRuntimeChunkId = 1;
         nextMovingPlatformId = 1;
+        nextRotatingTrapId = 1;
         RefillRuntimeChunkPool();
 
         int desiredCount = Mathf.Max(1, runtimeChunkCount);
@@ -260,20 +279,14 @@ public class LevelData : MonoBehaviour
     public void BuildFromChunks(IList<ChunkData> selectedChunks)
     {
         ClearRuntimeState();
-        tiles.Clear();
-        objects.Clear();
-        entryCell = Vector2Int.zero;
-        exitCell = Vector2Int.zero;
         activeChunks.Clear();
         runtimeChunkPool.Clear();
         nextRuntimeChunkId = 1;
         nextMovingPlatformId = 1;
+        nextRotatingTrapId = 1;
 
         if (selectedChunks == null || selectedChunks.Count == 0)
             return;
-
-        Dictionary<Vector2Int, TileType> tileMap = new Dictionary<Vector2Int, TileType>();
-        Dictionary<Vector2Int, WorldObjectType> objectMap = new Dictionary<Vector2Int, WorldObjectType>();
 
         bool hasPlacedChunk = false;
         Vector2Int previousExitCell = Vector2Int.zero;
@@ -288,10 +301,9 @@ public class LevelData : MonoBehaviour
                 ? previousExitCell + chunkJoinOffset - chunk.EntryCell
                 : -chunk.EntryCell;
 
-            MergeChunk(chunk, offset, tileMap, objectMap);
-
             Vector2Int chunkEntryCell = chunk.EntryCell + offset;
             Vector2Int chunkExitCell = chunk.ExitCell + offset;
+            activeChunks.Add(CreatePlacedChunk(chunk, offset));
 
             if (!hasPlacedChunk)
             {
@@ -303,7 +315,7 @@ public class LevelData : MonoBehaviour
             exitCell = chunkExitCell;
         }
 
-        ApplyMaps(tileMap, objectMap);
+        RebuildLevelFromActiveChunks(true, true);
     }
 
     public bool AdvanceWindowIfNeeded(Vector2Int playerCell)
@@ -347,7 +359,7 @@ public class LevelData : MonoBehaviour
         ChunkData chunk,
         Vector2Int offset,
         Dictionary<Vector2Int, TileType> tileMap,
-        Dictionary<Vector2Int, WorldObjectType> objectMap)
+        Dictionary<Vector2Int, RuntimeObjectState> objectMap)
     {
         for (int i = 0; i < chunk.Tiles.Count; i++)
         {
@@ -358,7 +370,11 @@ public class LevelData : MonoBehaviour
         for (int i = 0; i < chunk.Objects.Count; i++)
         {
             ChunkObjectData obj = chunk.Objects[i];
-            objectMap[obj.position + offset] = obj.type;
+            objectMap[obj.position + offset] = new RuntimeObjectState
+            {
+                type = obj.type,
+                prefab = obj.prefab
+            };
         }
     }
 
@@ -416,7 +432,7 @@ public class LevelData : MonoBehaviour
         exitCell = Vector2Int.zero;
 
         Dictionary<Vector2Int, TileType> tileMap = new Dictionary<Vector2Int, TileType>();
-        Dictionary<Vector2Int, WorldObjectType> objectMap = new Dictionary<Vector2Int, WorldObjectType>();
+        Dictionary<Vector2Int, RuntimeObjectState> objectMap = new Dictionary<Vector2Int, RuntimeObjectState>();
 
         for (int i = 0; i < activeChunks.Count; i++)
         {
@@ -437,7 +453,7 @@ public class LevelData : MonoBehaviour
 
     private void ApplyMaps(
         Dictionary<Vector2Int, TileType> tileMap,
-        Dictionary<Vector2Int, WorldObjectType> objectMap)
+        Dictionary<Vector2Int, RuntimeObjectState> objectMap)
     {
         foreach (KeyValuePair<Vector2Int, TileType> pair in tileMap)
         {
@@ -448,12 +464,13 @@ public class LevelData : MonoBehaviour
             });
         }
 
-        foreach (KeyValuePair<Vector2Int, WorldObjectType> pair in objectMap)
+        foreach (KeyValuePair<Vector2Int, RuntimeObjectState> pair in objectMap)
         {
             objects.Add(new WorldObjectEntry
             {
                 position = pair.Key,
-                type = pair.Value
+                type = pair.Value.type,
+                prefab = pair.Value.prefab
             });
         }
     }
@@ -573,7 +590,11 @@ public class LevelData : MonoBehaviour
         for (int i = 0; i < chunk.Objects.Count; i++)
         {
             ChunkObjectData obj = chunk.Objects[i];
-            placedChunk.objectStates[obj.position + offset] = obj.type;
+            placedChunk.objectStates[obj.position + offset] = new RuntimeObjectState
+            {
+                type = obj.type,
+                prefab = obj.prefab
+            };
         }
 
         for (int i = 0; i < chunk.MovingPlatforms.Count; i++)
@@ -583,6 +604,7 @@ public class LevelData : MonoBehaviour
             {
                 id = nextMovingPlatformId++,
                 platformType = movingPlatform.platformType,
+                tileType = movingPlatform.tileType,
                 moveSpeed = movingPlatform.moveSpeed
             };
 
@@ -595,13 +617,66 @@ public class LevelData : MonoBehaviour
             placedChunk.movingPlatforms.Add(snapshot);
         }
 
+        for (int i = 0; i < chunk.RotatingTrapGroups.Count; i++)
+        {
+            RotatingTrapGroupChunkData trapGroup = chunk.RotatingTrapGroups[i];
+            if (trapGroup == null)
+                continue;
+
+            RuntimeRotatingTrapGroupSnapshot snapshot = new RuntimeRotatingTrapGroupSnapshot
+            {
+                id = nextRotatingTrapId++,
+                name = trapGroup.name,
+                prefab = trapGroup.prefab,
+                pivotPosition = new Vector3(
+                    trapGroup.pivotPosition.x + offset.x,
+                    trapGroup.pivotPosition.y,
+                    trapGroup.pivotPosition.z + offset.y),
+                startAngle = trapGroup.startAngle,
+                loop = trapGroup.loop
+            };
+
+            for (int j = 0; j < trapGroup.elements.Count; j++)
+            {
+                RotatingTrapElementData element = trapGroup.elements[j];
+                if (element == null)
+                    continue;
+
+                snapshot.elements.Add(new RuntimeRotatingTrapElementSnapshot
+                {
+                    name = element.name,
+                    localPosition = element.localPosition
+                });
+            }
+
+            for (int j = 0; j < trapGroup.steps.Count; j++)
+            {
+                RotatingTrapStepData step = trapGroup.steps[j];
+                if (step == null)
+                    continue;
+
+                snapshot.steps.Add(new RuntimeRotatingTrapStepSnapshot
+                {
+                    actionType = step.actionType,
+                    deltaAngle = step.deltaAngle,
+                    duration = step.duration,
+                    targetPosition = new Vector3(
+                        step.targetPosition.x + offset.x,
+                        step.targetPosition.y,
+                        step.targetPosition.z + offset.y)
+                });
+            }
+
+            placedChunk.rotatingTrapGroups.Add(snapshot);
+        }
+
         return placedChunk;
     }
 
     private void MergePlacedChunk(
         PlacedChunk placedChunk,
         Dictionary<Vector2Int, TileType> tileMap,
-        Dictionary<Vector2Int, WorldObjectType> objectMap)
+        Dictionary<Vector2Int, RuntimeObjectState> objectMap)
     {
         foreach (KeyValuePair<Vector2Int, TileType> pair in placedChunk.tileStates)
         {
@@ -609,10 +684,14 @@ public class LevelData : MonoBehaviour
                 tileMap[pair.Key] = pair.Value;
         }
 
-        foreach (KeyValuePair<Vector2Int, WorldObjectType> pair in placedChunk.objectStates)
+        foreach (KeyValuePair<Vector2Int, RuntimeObjectState> pair in placedChunk.objectStates)
         {
-            if (pair.Value != WorldObjectType.None)
-                objectMap[pair.Key] = pair.Value;
+            if (pair.Value.type != WorldObjectType.None)
+                objectMap[pair.Key] = new RuntimeObjectState
+                {
+                    type = pair.Value.type,
+                    prefab = pair.Value.prefab
+                };
         }
     }
 
@@ -650,7 +729,7 @@ public class LevelData : MonoBehaviour
         }
     }
 
-    private void UpdateObjectState(Vector2Int pos, WorldObjectType objectType)
+    private void UpdateObjectState(Vector2Int pos, WorldObjectType objectType, GameObject prefab = null)
     {
         PlacedChunk placedChunk = FindPlacedChunk(pos);
         if (placedChunk != null)
@@ -658,7 +737,11 @@ public class LevelData : MonoBehaviour
             if (objectType == WorldObjectType.None)
                 placedChunk.objectStates.Remove(pos);
             else
-                placedChunk.objectStates[pos] = objectType;
+                placedChunk.objectStates[pos] = new RuntimeObjectState
+                {
+                    type = objectType,
+                    prefab = objectType == WorldObjectType.Wall ? prefab : null
+                };
         }
 
         for (int i = objects.Count - 1; i >= 0; i--)
@@ -669,7 +752,10 @@ public class LevelData : MonoBehaviour
             if (objectType == WorldObjectType.None)
                 objects.RemoveAt(i);
             else
+            {
                 objects[i].type = objectType;
+                objects[i].prefab = objectType == WorldObjectType.Wall ? prefab : null;
+            }
 
             return;
         }
@@ -679,7 +765,8 @@ public class LevelData : MonoBehaviour
             objects.Add(new WorldObjectEntry
             {
                 position = pos,
-                type = objectType
+                type = objectType,
+                prefab = objectType == WorldObjectType.Wall ? prefab : null
             });
         }
     }
@@ -708,15 +795,16 @@ public class LevelData : MonoBehaviour
             });
         }
 
-        foreach (KeyValuePair<Vector2Int, WorldObjectType> pair in placedChunk.objectStates)
+        foreach (KeyValuePair<Vector2Int, RuntimeObjectState> pair in placedChunk.objectStates)
         {
-            if (pair.Value == WorldObjectType.None)
+            if (pair.Value.type == WorldObjectType.None)
                 continue;
 
             snapshot.objects.Add(new WorldObjectEntry
             {
                 position = pair.Key,
-                type = pair.Value
+                type = pair.Value.type,
+                prefab = pair.Value.prefab
             });
         }
 
@@ -727,6 +815,7 @@ public class LevelData : MonoBehaviour
             {
                 id = source.id,
                 platformType = source.platformType,
+                tileType = source.tileType,
                 moveSpeed = source.moveSpeed
             };
 
@@ -737,6 +826,44 @@ public class LevelData : MonoBehaviour
                 movingPlatform.pathCells.Add(source.pathCells[j]);
 
             snapshot.movingPlatforms.Add(movingPlatform);
+        }
+
+        for (int i = 0; i < placedChunk.rotatingTrapGroups.Count; i++)
+        {
+            RuntimeRotatingTrapGroupSnapshot source = placedChunk.rotatingTrapGroups[i];
+            RuntimeRotatingTrapGroupSnapshot trapGroup = new RuntimeRotatingTrapGroupSnapshot
+            {
+                id = source.id,
+                name = source.name,
+                prefab = source.prefab,
+                pivotPosition = source.pivotPosition,
+                startAngle = source.startAngle,
+                loop = source.loop
+            };
+
+            for (int j = 0; j < source.elements.Count; j++)
+            {
+                RuntimeRotatingTrapElementSnapshot element = source.elements[j];
+                trapGroup.elements.Add(new RuntimeRotatingTrapElementSnapshot
+                {
+                    name = element.name,
+                    localPosition = element.localPosition
+                });
+            }
+
+            for (int j = 0; j < source.steps.Count; j++)
+            {
+                RuntimeRotatingTrapStepSnapshot step = source.steps[j];
+                trapGroup.steps.Add(new RuntimeRotatingTrapStepSnapshot
+                {
+                    actionType = step.actionType,
+                    deltaAngle = step.deltaAngle,
+                    duration = step.duration,
+                    targetPosition = step.targetPosition
+                });
+            }
+
+            snapshot.rotatingTrapGroups.Add(trapGroup);
         }
 
         return snapshot;

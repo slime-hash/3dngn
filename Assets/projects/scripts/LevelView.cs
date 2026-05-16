@@ -5,6 +5,7 @@ public class LevelView : MonoBehaviour
 {
     [SerializeField] private LevelData data;
     [SerializeField] private GameObject floorPrefab;
+    [SerializeField] private GameObject woodPrefab;
     [SerializeField] private GameObject icePrefab;
     [SerializeField] private GameObject fragileTilePrefab;
     [SerializeField] private MovingPlatformGroup movingPlatformPrefab;
@@ -101,16 +102,26 @@ public class LevelView : MonoBehaviour
         for (int i = 0; i < snapshot.objects.Count; i++)
         {
             WorldObjectEntry obj = snapshot.objects[i];
-            GameObject prefab = obj.type == WorldObjectType.CrackedVase ? crackedVasePrefab : intactVasePrefab;
+            GameObject prefab = GetObjectPrefab(obj);
+            if (prefab == null)
+                continue;
+
             Vector3 pos = new Vector3(obj.position.x * cellSize, 0f, obj.position.y * cellSize);
 
             GameObject go = Instantiate(prefab, pos, Quaternion.identity, root.transform);
-            VaseObstacle vase = go.GetComponent<VaseObstacle>();
-            vase.Initialize(obj.position, obj.type == WorldObjectType.CrackedVase, data);
+            if (obj.type == WorldObjectType.IntactVase || obj.type == WorldObjectType.CrackedVase)
+            {
+                VaseObstacle vase = go.GetComponent<VaseObstacle>();
+                if (vase != null)
+                    vase.Initialize(obj.position, obj.type == WorldObjectType.CrackedVase, data);
+            }
         }
 
         for (int i = 0; i < snapshot.movingPlatforms.Count; i++)
             AddMovingPlatformView(snapshot.movingPlatforms[i], root.transform);
+
+        for (int i = 0; i < snapshot.rotatingTrapGroups.Count; i++)
+            AddRotatingTrapView(snapshot.rotatingTrapGroups[i], root.transform);
     }
 
     private void RemoveChunkView(int chunkId)
@@ -130,10 +141,26 @@ public class LevelView : MonoBehaviour
     {
         if (tileType == TileType.Floor)
             return floorPrefab;
+        if (tileType == TileType.Wood)
+            return woodPrefab;
         if (tileType == TileType.Ice)
             return icePrefab;
         if (tileType == TileType.Fragile)
             return fragileTilePrefab;
+
+        return null;
+    }
+
+    private GameObject GetObjectPrefab(WorldObjectEntry obj)
+    {
+        if (obj == null)
+            return null;
+        if (obj.type == WorldObjectType.IntactVase)
+            return intactVasePrefab;
+        if (obj.type == WorldObjectType.CrackedVase)
+            return crackedVasePrefab;
+        if (obj.type == WorldObjectType.Wall)
+            return obj.prefab;
 
         return null;
     }
@@ -146,5 +173,19 @@ public class LevelView : MonoBehaviour
         MovingPlatformGroup group = Instantiate(movingPlatformPrefab, parent);
         group.name = $"MovingPlatform_{snapshot.id}";
         group.Initialize(snapshot, cellSize);
+    }
+
+    private void AddRotatingTrapView(RuntimeRotatingTrapGroupSnapshot snapshot, Transform parent)
+    {
+        if (snapshot == null)
+            return;
+
+        GameObject root = new GameObject(string.IsNullOrWhiteSpace(snapshot.name)
+            ? $"TrapGroup_{snapshot.id}"
+            : snapshot.name);
+        root.transform.SetParent(parent, false);
+
+        RotatingTrapGroup trapGroup = root.AddComponent<RotatingTrapGroup>();
+        trapGroup.Initialize(snapshot, cellSize);
     }
 }
