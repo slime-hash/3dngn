@@ -48,5 +48,7 @@ MonoBehaviour:
   tileType: 0
   points: []
   moveSpeed: 1
-  floorTileTemplate: {fileID: 3275965364794969867, guid: 7d73f3c449e1ce04dae740c488566e88, type: 3}
   iceTileTemplate: {fileID: 4003024279135419845, guid: 9580c90c1357c3d49b0bf94a0506661a, type: 3}
+  woodTileTemplate1: {fileID: 3275965364794969867, guid: 7d73f3c449e1ce04dae740c488566e88, type: 3}
+  woodTileTemplate2: {fileID: 3275965364794969867, guid: fcae4018b72cf384584d722f5c843567, type: 3}
+  woodTileTemplate3: {fileID: -8822223838166133402, guid: 0f1f57a56c6fc9942a4a282f21efb876, type: 3}

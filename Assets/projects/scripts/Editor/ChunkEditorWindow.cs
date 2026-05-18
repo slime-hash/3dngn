@@ -19,6 +19,7 @@ public class ChunkEditorWindow : EditorWindow
     private int selectedTrapGroupIndex = -1;
     private int selectedTrapElementIndex = -1;
     private GameObject selectedWallPrefab;
+    private bool rotateWoodBrushY90;
     private readonly List<bool> trapGroupFoldouts = new List<bool>();
 
     [MenuItem("Tools/Chunk Editor")]
@@ -32,6 +33,7 @@ public class ChunkEditorWindow : EditorWindow
         SceneView.duringSceneGui += OnSceneGUI;
         Selection.selectionChanged += OnSelectionChanged;
         TryAssignChunkFromSelection();
+        TryAssignLevelDataFromScene();
         SyncTrapEditorState();
     }
 
@@ -44,6 +46,7 @@ public class ChunkEditorWindow : EditorWindow
     private void OnSelectionChanged()
     {
         TryAssignChunkFromSelection();
+        TryAssignLevelDataFromScene();
         SyncTrapEditorState();
         Repaint();
     }
@@ -135,6 +138,9 @@ public class ChunkEditorWindow : EditorWindow
 
         EditorGUILayout.Space(6f);
         activeBrush = (ChunkBrush)EditorGUILayout.EnumPopup("Brush", activeBrush);
+        if (activeBrush == ChunkBrush.Wood)
+            rotateWoodBrushY90 = EditorGUILayout.Toggle("Rotate Wood 90 Y", rotateWoodBrushY90);
+
         if (activeBrush == ChunkBrush.Wall)
         {
             selectedWallPrefab = (GameObject)EditorGUILayout.ObjectField("Wall Prefab", selectedWallPrefab, typeof(GameObject), false);
@@ -147,9 +153,6 @@ public class ChunkEditorWindow : EditorWindow
 
         EditorGUILayout.Space(8f);
         EditorGUILayout.BeginHorizontal();
-
-        if (GUILayout.Button("Fill Floor"))
-            FillChunk(TileType.Floor);
 
         if (GUILayout.Button("Clear All"))
         {
@@ -164,7 +167,7 @@ public class ChunkEditorWindow : EditorWindow
 
         EditorGUILayout.EndHorizontal();
 
-        if (GUILayout.Button("Export To LevelData"))
+        if (GUILayout.Button("Preview"))
             ExportToLevelData();
     }
 
@@ -413,7 +416,12 @@ public class ChunkEditorWindow : EditorWindow
                 TileType tile = activeChunk.GetTile(cell);
 
                 if (tile != TileType.Void)
+                {
                     DrawFilledCell(cell, GetTileColor(tile));
+
+                    if (tile == TileType.Wood && activeChunk.GetTileRotationY90(cell))
+                        DrawSpecialMarker(cell, "90", new Color(1f, 0.95f, 0.35f, 1f));
+                }
 
                 if (activeChunk.TryGetObject(cell, out WorldObjectType objectType) && objectType != WorldObjectType.None)
                     DrawObjectMarker(cell, objectType);
@@ -535,31 +543,12 @@ public class ChunkEditorWindow : EditorWindow
         }
         else
         {
-            activeChunk.ApplyBrush(cell, activeBrush);
+            activeChunk.ApplyBrush(cell, activeBrush, rotateWoodBrushY90);
         }
 
         MarkChunkDirty();
         Repaint();
         SceneView.RepaintAll();
-    }
-
-    private void FillChunk(TileType tileType)
-    {
-        if (activeChunk == null)
-            return;
-
-        Undo.RecordObject(activeChunk, "Fill Chunk");
-
-        Vector2Int minCell = activeChunk.MinCell;
-        Vector2Int maxCell = activeChunk.MaxCell;
-
-        for (int x = minCell.x; x <= maxCell.x; x++)
-        {
-            for (int y = minCell.y; y <= maxCell.y; y++)
-                activeChunk.SetTile(new Vector2Int(x, y), tileType);
-        }
-
-        MarkChunkDirty();
     }
 
     private void ExportToLevelData()
@@ -594,7 +583,7 @@ public class ChunkEditorWindow : EditorWindow
             "3. Enable Edit Mode and paint in Scene View with left mouse.\n" +
             "4. Chunk coordinates are centered around 0,0.\n" +
             "5. Trap groups are authored as parent pivots with child elements and ordered actions.\n" +
-            "6. Export To LevelData is useful for manual runtime preview, including moving platforms and trap groups.",
+            "6. Preview sends the chunk into the scene LevelData for manual runtime preview, including moving platforms and trap groups.",
             MessageType.Info);
 
         if (!showLegend)
@@ -606,6 +595,16 @@ public class ChunkEditorWindow : EditorWindow
         EditorGUILayout.LabelField("Vases: white label V / Cracked vase: VC / Wall: W");
         EditorGUILayout.LabelField("Trap elements: red markers");
         EditorGUILayout.LabelField("Entry: green IN, Exit: red OUT");
+    }
+
+    private void TryAssignLevelDataFromScene()
+    {
+        if (exportTarget != null)
+            return;
+
+        LevelData[] levelDataObjects = FindObjectsByType<LevelData>(FindObjectsSortMode.None);
+        if (levelDataObjects.Length == 1)
+            exportTarget = levelDataObjects[0];
     }
 
     private bool TryGetHoveredCell(Vector2 guiPosition, out Vector2Int cell)

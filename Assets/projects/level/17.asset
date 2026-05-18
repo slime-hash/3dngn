@@ -18,53 +18,89 @@ MonoBehaviour:
   tiles:
   - position: {x: -1, y: 0}
     type: 0
+    rotateY90: 0
   - position: {x: 0, y: 0}
     type: 0
+    rotateY90: 0
   - position: {x: 1, y: 0}
     type: 0
+    rotateY90: 0
   - position: {x: 0, y: 4}
     type: 4
+    rotateY90: 0
   - position: {x: 0, y: 3}
     type: 4
+    rotateY90: 1
   - position: {x: 0, y: 2}
     type: 4
+    rotateY90: 0
   - position: {x: 0, y: 1}
     type: 4
+    rotateY90: 1
   - position: {x: -4, y: 4}
     type: 2
+    rotateY90: 0
   - position: {x: -5, y: 4}
     type: 2
+    rotateY90: 0
   objects:
   - position: {x: -5, y: 4}
     type: 1
     prefab: {fileID: 0}
   movingPlatforms:
   - platformType: 0
-    tileType: 2
-    moveSpeed: 12
-    tileLocalCells:
-    - {x: -1, y: 4}
+    legacyGroupTileType: 4
+    legacyMoveSpeed: 12
+    legacyTileLocalCells: []
+    legacyPathCells: []
+    tileCells:
+    - position: {x: -1, y: 4}
+      legacyRotateY90: 0
+      tileType: 2
+      rotation: 0
+      woodVariant: 0
     pathCells:
-    - {x: 0, y: 0}
-    - {x: 0, y: 3}
-    - {x: -3, y: 3}
+    - position: {x: 0, y: 0}
+      moveSpeed: 10
+    - position: {x: 0, y: 3}
+      moveSpeed: 10
+    - position: {x: -3, y: 3}
+      moveSpeed: 10
   - platformType: 0
-    tileType: 2
-    moveSpeed: 12
-    tileLocalCells:
-    - {x: -2, y: 4}
+    legacyGroupTileType: 4
+    legacyMoveSpeed: 12
+    legacyTileLocalCells: []
+    legacyPathCells: []
+    tileCells:
+    - position: {x: -2, y: 4}
+      legacyRotateY90: 0
+      tileType: 2
+      rotation: 0
+      woodVariant: 0
     pathCells:
-    - {x: 0, y: 0}
-    - {x: 0, y: 2}
-    - {x: -2, y: 2}
+    - position: {x: 0, y: 0}
+      moveSpeed: 10
+    - position: {x: 0, y: 2}
+      moveSpeed: 10
+    - position: {x: -2, y: 2}
+      moveSpeed: 10
   - platformType: 0
-    tileType: 2
-    moveSpeed: 12
-    tileLocalCells:
-    - {x: -3, y: 4}
+    legacyGroupTileType: 4
+    legacyMoveSpeed: 12
+    legacyTileLocalCells: []
+    legacyPathCells: []
+    tileCells:
+    - position: {x: -3, y: 4}
+      legacyRotateY90: 0
+      tileType: 2
+      rotation: 0
+      woodVariant: 0
     pathCells:
-    - {x: 0, y: 0}
-    - {x: 0, y: 1}
-    - {x: -1, y: 1}
+    - position: {x: 0, y: 0}
+      moveSpeed: 10
+    - position: {x: 0, y: 1}
+      moveSpeed: 10
+    - position: {x: -1, y: 1}
+      moveSpeed: 10
   rotatingTrapGroups: []
   coordinatesCentered: 1

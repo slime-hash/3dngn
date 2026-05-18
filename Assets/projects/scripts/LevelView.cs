@@ -89,7 +89,8 @@ public class LevelView : MonoBehaviour
                 continue;
 
             Vector3 pos = new Vector3(tile.position.x * cellSize, 0f, tile.position.y * cellSize);
-            GameObject go = Instantiate(prefab, pos, Quaternion.identity, root.transform);
+            Quaternion rotation = tile.rotateY90 ? Quaternion.Euler(0f, 90f, 0f) : Quaternion.identity;
+            GameObject go = Instantiate(prefab, pos, rotation, root.transform);
 
             if (tile.type == TileType.Fragile)
             {

@@ -1,0 +1,94 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 7cb513e571e859f41981e05b885bf10b, type: 3}
+  m_Name: 29
+  m_EditorClassIdentifier: Assembly-CSharp::ChunkData
+  gridSize: {x: 21, y: 30}
+  entryCell: {x: 0, y: 0}
+  exitCell: {x: 0, y: 7}
+  tiles:
+  - position: {x: -1, y: 0}
+    type: 0
+    rotateY90: 0
+  - position: {x: 0, y: 0}
+    type: 0
+    rotateY90: 0
+  - position: {x: 1, y: 0}
+    type: 0
+    rotateY90: 0
+  - position: {x: 0, y: 1}
+    type: 0
+    rotateY90: 0
+  - position: {x: 0, y: 2}
+    type: 0
+    rotateY90: 0
+  - position: {x: 0, y: 3}
+    type: 0
+    rotateY90: 0
+  - position: {x: 0, y: 4}
+    type: 0
+    rotateY90: 0
+  - position: {x: 0, y: 5}
+    type: 0
+    rotateY90: 0
+  - position: {x: 0, y: 6}
+    type: 0
+    rotateY90: 0
+  - position: {x: 0, y: 7}
+    type: 0
+    rotateY90: 0
+  objects: []
+  movingPlatforms: []
+  rotatingTrapGroups:
+  - name: Trap Group 1
+    prefab: {fileID: 7474462285880507762, guid: f29f6ded78a729b4eb745a1872db3ad1, type: 3}
+    pivotPosition: {x: 0, y: 1, z: 3}
+    startAngle: 0
+    loop: 1
+    elements:
+    - name: Element 1
+      localPosition: {x: 0, y: 0, z: 2}
+    - name: Element 1
+      localPosition: {x: -1.9, y: 0, z: 0.618}
+    - name: Element 1
+      localPosition: {x: 1.9, y: 0, z: 0.618}
+    - name: Element 1
+      localPosition: {x: 1.176, y: 0, z: -1.618}
+    - name: Element 1
+      localPosition: {x: -1.176, y: 0, z: -1.618}
+    steps:
+    - actionType: 0
+      deltaAngle: -90
+      duration: 1.5
+      targetPosition: {x: 0, y: 0, z: 0}
+  - name: Trap Group 1
+    prefab: {fileID: 1566550315554639210, guid: 721cf98dcf9b1b641adb10fdf05227a9, type: 3}
+    pivotPosition: {x: 0, y: 1, z: 5}
+    startAngle: 180
+    loop: 1
+    elements:
+    - name: Element 1
+      localPosition: {x: 0, y: 0, z: 2}
+    - name: Element 1
+      localPosition: {x: -1.9, y: 0, z: 0.618}
+    - name: Element 1
+      localPosition: {x: 1.9, y: 0, z: 0.618}
+    - name: Element 1
+      localPosition: {x: 1.176, y: 0, z: -1.618}
+    - name: Element 1
+      localPosition: {x: -1.176, y: 0, z: -1.618}
+    steps:
+    - actionType: 0
+      deltaAngle: -90
+      duration: 1.5
+      targetPosition: {x: 0, y: 0, z: 0}
+  coordinatesCentered: 1

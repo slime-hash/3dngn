@@ -18,27 +18,42 @@ MonoBehaviour:
   tiles:
   - position: {x: -1, y: -3}
     type: 0
+    rotateY90: 0
   - position: {x: 0, y: -3}
     type: 0
+    rotateY90: 0
   - position: {x: 1, y: -3}
     type: 0
+    rotateY90: 0
   - position: {x: 0, y: -2}
     type: 2
+    rotateY90: 0
   - position: {x: 0, y: -1}
     type: 2
+    rotateY90: 0
   - position: {x: -1, y: 3}
     type: 0
+    rotateY90: 0
   - position: {x: 1, y: 3}
     type: 0
+    rotateY90: 0
   objects: []
   movingPlatforms:
   - platformType: 0
-    tileType: 4
-    moveSpeed: 12
-    tileLocalCells:
-    - {x: 0, y: 0}
+    legacyGroupTileType: 4
+    legacyMoveSpeed: 12
+    legacyTileLocalCells: []
+    legacyPathCells: []
+    tileCells:
+    - position: {x: 0, y: 0}
+      legacyRotateY90: 0
+      tileType: 4
+      rotation: 0
+      woodVariant: 0
     pathCells:
-    - {x: 0, y: 0}
-    - {x: 0, y: 3}
+    - position: {x: 0, y: 0}
+      moveSpeed: 10
+    - position: {x: 0, y: 3}
+      moveSpeed: 10
   rotatingTrapGroups: []
   coordinatesCentered: 1

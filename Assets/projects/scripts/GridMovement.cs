@@ -342,7 +342,7 @@ public class GridMovement : MonoBehaviour
             }
 
             gridPosition.Cell = nextCell;
-            yield return VoidMoveRoutineInternal(currentPosition, targetPosition);
+            yield return IceVoidMoveRoutineInternal(currentPosition, targetPosition);
             break;
         }
 
@@ -470,7 +470,11 @@ private IEnumerator SlideRoutineDynamicInternal(Vector3 start, Func<Vector3> end
                 yield return SlideOnMovingPlatformLocalRoutine(localStartCell, platformTile.LocalCell);
                 currentPlatformLocalCell = platformTile.LocalCell;
                 gridPosition.Cell = WorldToCell(transform.position);
-                continue;
+
+                if (platformTile.IsIce)
+                    continue;
+
+                yield break;
             }
 
             Vector3 worldStart = transform.position;
@@ -518,6 +522,46 @@ private IEnumerator SlideRoutineDynamicInternal(Vector3 start, Func<Vector3> end
             elapsed += Time.deltaTime;
             float t = elapsed / voidFallDuration;
             transform.position = Vector3.Lerp(hoverPoint, fallEnd, t);
+            transform.Rotate(0f, fallRotateSpeed * Time.deltaTime, 0f);
+            yield return null;
+        }
+
+        transform.position = fallEnd;
+
+        yield return new WaitForSeconds(0.5f);
+
+        Respawn();
+    }
+
+    private IEnumerator IceVoidMoveRoutineInternal(Vector3 start, Vector3 target)
+    {
+        float elapsed = 0f;
+        float fixedY = start.y;
+
+        while (elapsed < iceSlideDuration)
+        {
+            elapsed += Time.deltaTime;
+            float t = Mathf.Clamp01(elapsed / iceSlideDuration);
+
+            Vector3 position = Vector3.Lerp(start, target, t);
+            position.y = fixedY;
+            transform.position = position;
+            yield return null;
+        }
+
+        Vector3 edgePoint = new Vector3(target.x, fixedY, target.z);
+        transform.position = edgePoint;
+
+        yield return new WaitForSeconds(0.1f);
+
+        Vector3 fallEnd = edgePoint + Vector3.down * voidFallDistance;
+        elapsed = 0f;
+
+        while (elapsed < voidFallDuration)
+        {
+            elapsed += Time.deltaTime;
+            float t = elapsed / voidFallDuration;
+            transform.position = Vector3.Lerp(edgePoint, fallEnd, t);
             transform.Rotate(0f, fallRotateSpeed * Time.deltaTime, 0f);
             yield return null;
         }
@@ -716,17 +760,25 @@ private IEnumerator SlideRoutineDynamicInternal(Vector3 start, Func<Vector3> end
         if (currentPlatformGroup == null)
             return;
 
-        if (currentPlatformGroup.IsIcePlatform)
-        {
-            isMoving = true;
-            StartCoroutine(IceSlideOnMovingPlatformAndReleaseRoutine(direction));
-            return;
-        }
-
+        TileType currentTileType = currentPlatformGroup.GetTileTypeAtLocalCell(currentPlatformLocalCell);
         Vector2Int localTargetCell = currentPlatformLocalCell + direction;
         if (currentPlatformGroup.TryGetTileAtLocalCell(localTargetCell, out MovingPlatformTile platformTile))
         {
+            if (currentTileType == TileType.Ice || platformTile.IsIce)
+            {
+                isMoving = true;
+                StartCoroutine(IceSlideOnMovingPlatformAndReleaseRoutine(direction));
+                return;
+            }
+
             StartCoroutine(MoveOnMovingPlatformRoutine(transform.position, platformTile.LocalCell));
+            return;
+        }
+
+        if (currentTileType == TileType.Ice)
+        {
+            isMoving = true;
+            StartCoroutine(IceSlideOnMovingPlatformAndReleaseRoutine(direction));
             return;
         }
 
@@ -768,7 +820,7 @@ private IEnumerator SlideRoutineDynamicInternal(Vector3 start, Func<Vector3> end
             movingPlatformRideHeight,
             currentPlatformLocalCell.y * cellSize);
         gridPosition.Cell = WorldToCell(transform.position);
-        currentPlatformGroup.NotifyPassengerBoarded();
+        currentPlatformGroup.NotifyPassengerBoarded(tile);
     }
 
     private void DetachFromMovingPlatform()
@@ -777,10 +829,12 @@ private IEnumerator SlideRoutineDynamicInternal(Vector3 start, Func<Vector3> end
             return;
 
         MovingPlatformGroup platformGroup = currentPlatformGroup;
+        MovingPlatformTile currentTile = null;
+        platformGroup.TryGetTileAtLocalCell(currentPlatformLocalCell, out currentTile);
         transform.SetParent(null, true);
         currentPlatformGroup = null;
         currentPlatformLocalCell = Vector2Int.zero;
-        platformGroup.NotifyPassengerLeft();
+        platformGroup.NotifyPassengerLeft(currentTile);
     }
 
     private bool TryGetMovingPlatformAtWorldPosition(Vector3 worldPosition, out MovingPlatformTile tile)

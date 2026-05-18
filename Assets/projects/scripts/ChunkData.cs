@@ -1,5 +1,6 @@
 using System.Collections.Generic;
 using UnityEngine;
+using UnityEngine.Serialization;
 
 public enum ChunkBrush
 {
@@ -24,10 +25,35 @@ public enum MovingPlatformType
 }
 
 [System.Serializable]
+public enum TileQuarterTurn
+{
+    Deg0,
+    Deg90,
+    Deg180,
+    Deg270
+}
+
+[System.Serializable]
+public enum WoodTileVariant
+{
+    Variant1,
+    Variant2,
+    Variant3
+}
+
+[System.Serializable]
+public enum MovingPlatformPathCellType
+{
+    Move,
+    Pause
+}
+
+[System.Serializable]
 public class ChunkTileData
 {
     public Vector2Int position;
     public TileType type;
+    public bool rotateY90;
 }
 
 [System.Serializable]
@@ -41,11 +67,125 @@ public class ChunkObjectData
 [System.Serializable]
 public class MovingPlatformChunkData
 {
+    [System.Serializable]
+    public class TileLocalCellData
+    {
+        public Vector2Int position;
+        [FormerlySerializedAs("rotateY90")]
+        [SerializeField, HideInInspector] private bool legacyRotateY90;
+        public TileType tileType = TileType.Wood;
+        public TileQuarterTurn rotation;
+        public WoodTileVariant woodVariant;
+
+        public void MigrateLegacyData()
+        {
+            if (legacyRotateY90 && rotation == TileQuarterTurn.Deg0)
+                rotation = TileQuarterTurn.Deg90;
+
+            legacyRotateY90 = false;
+        }
+    }
+
+    [System.Serializable]
+    public class PathCellData
+    {
+        [FormerlySerializedAs("cellType")]
+        [SerializeField, HideInInspector] private MovingPlatformPathCellType legacyCellType = MovingPlatformPathCellType.Move;
+        [FormerlySerializedAs("position")]
+        [SerializeField, HideInInspector] private Vector2Int legacyPosition2D;
+        public Vector3 position;
+        public float moveSpeed = 10f;
+        public bool pauseAfter;
+        public float pauseDuration = 0.5f;
+
+        public MovingPlatformPathCellType LegacyCellType => legacyCellType;
+
+        public void ClearLegacyCellType()
+        {
+            legacyCellType = MovingPlatformPathCellType.Move;
+        }
+
+        public void MigrateLegacyPosition()
+        {
+            if (legacyPosition2D != Vector2Int.zero && position == Vector3.zero)
+                position = new Vector3(legacyPosition2D.x, 0f, legacyPosition2D.y);
+
+            legacyPosition2D = Vector2Int.zero;
+        }
+    }
+
     public MovingPlatformType platformType = MovingPlatformType.TriggeredOnce;
-    public TileType tileType = TileType.Floor;
-    public float moveSpeed = 1f;
-    public List<Vector2Int> tileLocalCells = new List<Vector2Int> { Vector2Int.zero };
-    public List<Vector2Int> pathCells = new List<Vector2Int> { Vector2Int.zero };
+    [SerializeField, HideInInspector] private bool pauseOnSpawn;
+    [SerializeField, HideInInspector] private float spawnPauseDuration = 0.5f;
+    public bool useWaveController;
+    public string waveId = "Wave";
+    public bool useCustomWaveDelay;
+    public float waveDelay;
+    [FormerlySerializedAs("tileType")]
+    [SerializeField, HideInInspector] private TileType legacyGroupTileType = TileType.Wood;
+    [FormerlySerializedAs("moveSpeed")]
+    [SerializeField, HideInInspector] private float legacyMoveSpeed = 1f;
+    [FormerlySerializedAs("tileLocalCells")]
+    [SerializeField, HideInInspector] private List<Vector2Int> legacyTileLocalCells = new List<Vector2Int> { Vector2Int.zero };
+    [FormerlySerializedAs("pathCells")]
+    [SerializeField, HideInInspector] private List<Vector2Int> legacyPathCells = new List<Vector2Int> { Vector2Int.zero };
+    [InspectorName("Tile Local Cells")]
+    public List<TileLocalCellData> tileCells = new List<TileLocalCellData>
+    {
+        new TileLocalCellData { position = Vector2Int.zero }
+    };
+    [InspectorName("Path Cells")]
+    public List<PathCellData> pathCells = new List<PathCellData>
+    {
+        new PathCellData { position = Vector3.zero, moveSpeed = 10f }
+    };
+
+    public void MigrateLegacyData()
+    {
+        if ((tileCells == null || tileCells.Count == 0) && legacyTileLocalCells != null && legacyTileLocalCells.Count > 0)
+        {
+            tileCells = new List<TileLocalCellData>(legacyTileLocalCells.Count);
+            for (int i = 0; i < legacyTileLocalCells.Count; i++)
+            {
+                tileCells.Add(new TileLocalCellData
+                {
+                    position = legacyTileLocalCells[i],
+                    tileType = legacyGroupTileType == TileType.Ice ? TileType.Ice : TileType.Wood,
+                    rotation = TileQuarterTurn.Deg0,
+                    woodVariant = WoodTileVariant.Variant1
+                });
+            }
+        }
+
+        if (legacyTileLocalCells != null && legacyTileLocalCells.Count > 0)
+            legacyTileLocalCells.Clear();
+
+        if ((pathCells == null || pathCells.Count == 0) && legacyPathCells != null && legacyPathCells.Count > 0)
+        {
+            pathCells = new List<PathCellData>(legacyPathCells.Count);
+            for (int i = 0; i < legacyPathCells.Count; i++)
+            {
+                pathCells.Add(new PathCellData
+                {
+                    position = new Vector3(legacyPathCells[i].x, 0f, legacyPathCells[i].y),
+                    moveSpeed = Mathf.Max(0.01f, legacyMoveSpeed)
+                });
+            }
+        }
+
+        if (legacyPathCells != null && legacyPathCells.Count > 0)
+            legacyPathCells.Clear();
+
+        legacyGroupTileType = TileType.Wood;
+        legacyMoveSpeed = Mathf.Max(0.01f, legacyMoveSpeed);
+    }
+}
+
+[System.Serializable]
+public class MovingPlatformWaveData
+{
+    public string waveId = "Wave";
+    public float delayStep = 0.04f;
 }
 
 [System.Serializable]
@@ -94,6 +234,10 @@ public class ChunkData : ScriptableObject
     [SerializeField] private Vector2Int exitCell = new Vector2Int(9, 9);
     [SerializeField] private List<ChunkTileData> tiles = new List<ChunkTileData>();
     [SerializeField] private List<ChunkObjectData> objects = new List<ChunkObjectData>();
+    [SerializeField] private List<MovingPlatformWaveData> movingPlatformWaves = new List<MovingPlatformWaveData>
+    {
+        new MovingPlatformWaveData()
+    };
     [SerializeField] private List<MovingPlatformChunkData> movingPlatforms = new List<MovingPlatformChunkData>();
     [SerializeField] private List<RotatingTrapGroupChunkData> rotatingTrapGroups = new List<RotatingTrapGroupChunkData>();
     [SerializeField] private bool coordinatesCentered = true;
@@ -123,6 +267,7 @@ public class ChunkData : ScriptableObject
 
     public List<ChunkTileData> Tiles => tiles;
     public List<ChunkObjectData> Objects => objects;
+    public List<MovingPlatformWaveData> MovingPlatformWaves => movingPlatformWaves;
     public List<MovingPlatformChunkData> MovingPlatforms => movingPlatforms;
     public List<RotatingTrapGroupChunkData> RotatingTrapGroups => rotatingTrapGroups;
     public Vector2Int MinCell => new Vector2Int(-Mathf.FloorToInt(gridSize.x / 2f), -Mathf.FloorToInt(gridSize.y / 2f));
@@ -181,7 +326,7 @@ public class ChunkData : ScriptableObject
         return null;
     }
 
-    public void SetTile(Vector2Int cell, TileType tileType)
+    public void SetTile(Vector2Int cell, TileType tileType, bool rotateY90 = false)
     {
         if (!IsWithinBounds(cell))
             return;
@@ -198,6 +343,7 @@ public class ChunkData : ScriptableObject
             }
 
             tiles[i].type = tileType;
+            tiles[i].rotateY90 = tileType == TileType.Wood && rotateY90;
             return;
         }
 
@@ -207,8 +353,20 @@ public class ChunkData : ScriptableObject
         tiles.Add(new ChunkTileData
         {
             position = cell,
-            type = tileType
+            type = tileType,
+            rotateY90 = tileType == TileType.Wood && rotateY90
         });
+    }
+
+    public bool GetTileRotationY90(Vector2Int cell)
+    {
+        for (int i = 0; i < tiles.Count; i++)
+        {
+            if (tiles[i].position == cell)
+                return tiles[i].rotateY90;
+        }
+
+        return false;
     }
 
     public void SetObject(Vector2Int cell, WorldObjectType objectType, GameObject prefabOverride = null)
@@ -243,7 +401,7 @@ public class ChunkData : ScriptableObject
         });
     }
 
-    public void ApplyBrush(Vector2Int cell, ChunkBrush brush)
+    public void ApplyBrush(Vector2Int cell, ChunkBrush brush, bool rotateWoodY90 = false)
     {
         if (!IsWithinBounds(cell))
             return;
@@ -254,7 +412,7 @@ public class ChunkData : ScriptableObject
                 SetTile(cell, TileType.Floor);
                 break;
             case ChunkBrush.Wood:
-                SetTile(cell, TileType.Wood);
+                SetTile(cell, TileType.Wood, rotateWoodY90);
                 break;
             case ChunkBrush.Ice:
                 SetTile(cell, TileType.Ice);
@@ -279,11 +437,9 @@ public class ChunkData : ScriptableObject
                 SetObject(cell, WorldObjectType.Wall);
                 break;
             case ChunkBrush.Entry:
-                EnsureWalkableTile(cell);
                 EntryCell = cell;
                 break;
             case ChunkBrush.Exit:
-                EnsureWalkableTile(cell);
                 ExitCell = cell;
                 break;
             case ChunkBrush.EraseObject:
@@ -335,6 +491,7 @@ public class ChunkData : ScriptableObject
         MigrateToCenteredCoordinatesIfNeeded();
         ClampSpecialCells();
         RemoveOutOfBoundsData();
+        ValidateMovingPlatformWaves();
         ValidateMovingPlatforms();
         ValidateRotatingTrapGroups();
     }
@@ -357,27 +514,127 @@ public class ChunkData : ScriptableObject
         coordinatesCentered = true;
     }
 
+    private void ValidateMovingPlatformWaves()
+    {
+        if (movingPlatformWaves == null)
+            movingPlatformWaves = new List<MovingPlatformWaveData>();
+
+        if (movingPlatformWaves.Count == 0)
+            movingPlatformWaves.Add(new MovingPlatformWaveData());
+
+        for (int i = 0; i < movingPlatformWaves.Count; i++)
+        {
+            if (movingPlatformWaves[i] == null)
+                movingPlatformWaves[i] = new MovingPlatformWaveData();
+
+            if (string.IsNullOrWhiteSpace(movingPlatformWaves[i].waveId))
+                movingPlatformWaves[i].waveId = "Wave";
+
+            movingPlatformWaves[i].delayStep = Mathf.Max(0f, movingPlatformWaves[i].delayStep);
+        }
+    }
+
     private void ValidateMovingPlatforms()
     {
         for (int i = 0; i < movingPlatforms.Count; i++)
         {
             MovingPlatformChunkData movingPlatform = movingPlatforms[i];
-            movingPlatform.moveSpeed = Mathf.Max(0.01f, movingPlatform.moveSpeed);
-            if (movingPlatform.tileType == TileType.Void)
-                movingPlatform.tileType = TileType.Floor;
+            movingPlatform.MigrateLegacyData();
 
-            if (movingPlatform.tileLocalCells == null)
-                movingPlatform.tileLocalCells = new List<Vector2Int>();
+            if (movingPlatform.tileCells == null)
+                movingPlatform.tileCells = new List<MovingPlatformChunkData.TileLocalCellData>();
             if (movingPlatform.pathCells == null)
-                movingPlatform.pathCells = new List<Vector2Int>();
+                movingPlatform.pathCells = new List<MovingPlatformChunkData.PathCellData>();
 
-            if (movingPlatform.tileLocalCells.Count == 0)
-                movingPlatform.tileLocalCells.Add(Vector2Int.zero);
+            if (movingPlatform.tileCells.Count == 0)
+            {
+                movingPlatform.tileCells.Add(new MovingPlatformChunkData.TileLocalCellData
+                {
+                    position = Vector2Int.zero
+                });
+            }
             if (movingPlatform.pathCells.Count == 0)
-                movingPlatform.pathCells.Add(Vector2Int.zero);
+            {
+                movingPlatform.pathCells.Add(new MovingPlatformChunkData.PathCellData
+                {
+                    position = Vector3.zero,
+                    moveSpeed = 10f
+                });
+            }
+
+            List<MovingPlatformChunkData.PathCellData> normalizedPathCells = new List<MovingPlatformChunkData.PathCellData>(movingPlatform.pathCells.Count);
+            for (int j = 0; j < movingPlatform.pathCells.Count; j++)
+            {
+                MovingPlatformChunkData.PathCellData pathCell = movingPlatform.pathCells[j];
+                if (pathCell == null)
+                    continue;
+
+                if (pathCell.LegacyCellType == MovingPlatformPathCellType.Pause)
+                {
+                    if (normalizedPathCells.Count > 0)
+                    {
+                        MovingPlatformChunkData.PathCellData previousPathCell = normalizedPathCells[normalizedPathCells.Count - 1];
+                        previousPathCell.pauseAfter = true;
+                        previousPathCell.pauseDuration = Mathf.Max(0f, pathCell.pauseDuration);
+                    }
+
+                    continue;
+                }
+
+                pathCell.ClearLegacyCellType();
+                normalizedPathCells.Add(pathCell);
+            }
+
+            if (normalizedPathCells.Count == 0)
+            {
+                normalizedPathCells.Add(new MovingPlatformChunkData.PathCellData
+                {
+                    position = Vector3.zero,
+                    moveSpeed = 10f
+                });
+            }
+
+            movingPlatform.pathCells = normalizedPathCells;
+
+            for (int j = 0; j < movingPlatform.tileCells.Count; j++)
+            {
+                if (movingPlatform.tileCells[j] == null)
+                {
+                    movingPlatform.tileCells[j] = new MovingPlatformChunkData.TileLocalCellData();
+                    continue;
+                }
+
+                movingPlatform.tileCells[j].MigrateLegacyData();
+
+                if (movingPlatform.tileCells[j].tileType == TileType.Void || movingPlatform.tileCells[j].tileType == TileType.Floor || movingPlatform.tileCells[j].tileType == TileType.Fragile)
+                    movingPlatform.tileCells[j].tileType = TileType.Wood;
+
+                if (movingPlatform.tileCells[j].tileType != TileType.Wood)
+                    movingPlatform.tileCells[j].woodVariant = WoodTileVariant.Variant1;
+            }
 
             for (int j = 0; j < movingPlatform.pathCells.Count; j++)
-                movingPlatform.pathCells[j] = ClampToBounds(movingPlatform.pathCells[j]);
+            {
+                if (movingPlatform.pathCells[j] == null)
+                {
+                    movingPlatform.pathCells[j] = new MovingPlatformChunkData.PathCellData();
+                }
+
+                movingPlatform.pathCells[j].MigrateLegacyPosition();
+                Vector2Int clampedHorizontal = ClampToBounds(new Vector2Int(
+                    Mathf.RoundToInt(movingPlatform.pathCells[j].position.x),
+                    Mathf.RoundToInt(movingPlatform.pathCells[j].position.z)));
+                movingPlatform.pathCells[j].position = new Vector3(
+                    clampedHorizontal.x,
+                    movingPlatform.pathCells[j].position.y,
+                    clampedHorizontal.y);
+                movingPlatform.pathCells[j].moveSpeed = Mathf.Max(0.01f, movingPlatform.pathCells[j].moveSpeed);
+                movingPlatform.pathCells[j].pauseDuration = Mathf.Max(0f, movingPlatform.pathCells[j].pauseDuration);
+            }
+            movingPlatform.waveDelay = Mathf.Max(0f, movingPlatform.waveDelay);
+
+            if (string.IsNullOrWhiteSpace(movingPlatform.waveId))
+                movingPlatform.waveId = "Wave";
         }
     }
 

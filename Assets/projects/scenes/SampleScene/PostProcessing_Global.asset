@@ -74,74 +74,74 @@ MonoBehaviour:
     m_Value: {r: 0, g: 0, b: 0, a: 1}
   colorSensitivity:
     m_OverrideState: 1
-    m_Value: 1
+    m_Value: 0
   colorStrength:
     m_OverrideState: 1
-    m_Value: 1
+    m_Value: 0
   depthSensitivity:
     m_OverrideState: 1
-    m_Value: 1
+    m_Value: 0
   depthStrength:
     m_OverrideState: 1
     m_Value: 0
   normalSensitivity:
     m_OverrideState: 1
-    m_Value: 0.336
+    m_Value: 0.785
   normalStrength:
     m_OverrideState: 1
-    m_Value: 0.532
+    m_Value: 0.475
   depthThreshold:
     m_OverrideState: 1
-    m_Value: 0.026
+    m_Value: 0.228
   objectMask:
     m_OverrideState: 1
     m_Value:
       serializedVersion: 2
       m_Bits: 8
   maskDrawingMode:
-    m_OverrideState: 0
-    m_Value: 1
+    m_OverrideState: 1
+    m_Value: 0
   lightModes:
-    m_OverrideState: 0
-    m_Value: 00000000
+    m_OverrideState: 1
+    m_Value: 000000000100000002000000
   renderQueue:
     m_OverrideState: 0
     m_Value: 0
   maskIgnoreDepth:
-    m_OverrideState: 0
+    m_OverrideState: 1
     m_Value: 0
   useDepthNormals:
     m_OverrideState: 1
-    m_Value: 0
+    m_Value: 1
   maskedOutlineThickness:
     m_OverrideState: 1
     m_Value: 1
   maskedOutlineSmoothing:
-    m_OverrideState: 1
+    m_OverrideState: 0
     m_Value: 5
   outlineDrawSides:
-    m_OverrideState: 0
-    m_Value: 2
+    m_OverrideState: 1
+    m_Value: 1
   outlineFadeStart:
     m_OverrideState: 0
-    m_Value: 26
+    m_Value: -2.7
   outlineFadeEnd:
-    m_OverrideState: 0
-    m_Value: 66
+    m_OverrideState: 1
+    m_Value: -19.46
   outlineThickness:
-    m_OverrideState: 0
-    m_Value: 0.02
+    m_OverrideState: 1
+    m_Value: 0.013
   outlineTransparency:
-    m_OverrideState: 0
-    m_Value: 0
+    m_OverrideState: 1
+    m_Value: 1
   outlineLighting:
-    m_OverrideState: 0
-    m_Value: 0
+    m_OverrideState: 1
+    m_Value: 1
   flipOutlineDirection:
-    m_OverrideState: 0
+    m_OverrideState: 1
     m_Value: 1
   outlineMinLighting:
-    m_OverrideState: 0
+    m_OverrideState: 1
     m_Value: 0
 --- !u!114 &11400000
 MonoBehaviour:

@@ -27,6 +27,7 @@ public class TileEntry
 {
     public Vector2Int position;
     public TileType type;
+    public bool rotateY90;
 }
 
 [System.Serializable]
@@ -48,12 +49,30 @@ public class RuntimeChunkSnapshot
 
 public class RuntimeMovingPlatformSnapshot
 {
+    public class PathCellState
+    {
+        public Vector3 position;
+        public float moveSpeed;
+        public bool pauseAfter;
+        public float pauseDuration;
+    }
+
+    public class TileLocalCellState
+    {
+        public Vector2Int position;
+        public TileType tileType;
+        public TileQuarterTurn rotation;
+        public WoodTileVariant woodVariant;
+    }
+
     public int id;
     public MovingPlatformType platformType;
-    public TileType tileType;
-    public float moveSpeed;
-    public List<Vector2Int> tileLocalCells = new List<Vector2Int>();
-    public List<Vector2Int> pathCells = new List<Vector2Int>();
+    public bool useWaveController;
+    public string waveKey;
+    public float waveDelay;
+    public float wavePeriod;
+    public List<TileLocalCellState> tileLocalCells = new List<TileLocalCellState>();
+    public List<PathCellState> pathCells = new List<PathCellState>();
 }
 
 public class RuntimeRotatingTrapGroupSnapshot
@@ -84,6 +103,12 @@ public class RuntimeRotatingTrapStepSnapshot
 
 public class LevelData : MonoBehaviour
 {
+    private class RuntimeTileState
+    {
+        public TileType type;
+        public bool rotateY90;
+    }
+
     private class RuntimeObjectState
     {
         public WorldObjectType type;
@@ -99,7 +124,7 @@ public class LevelData : MonoBehaviour
         public Vector2Int exitCell;
         public Vector2Int minCell;
         public Vector2Int maxCell;
-        public Dictionary<Vector2Int, TileType> tileStates = new Dictionary<Vector2Int, TileType>();
+        public Dictionary<Vector2Int, RuntimeTileState> tileStates = new Dictionary<Vector2Int, RuntimeTileState>();
         public Dictionary<Vector2Int, RuntimeObjectState> objectStates = new Dictionary<Vector2Int, RuntimeObjectState>();
         public List<RuntimeMovingPlatformSnapshot> movingPlatforms = new List<RuntimeMovingPlatformSnapshot>();
         public List<RuntimeRotatingTrapGroupSnapshot> rotatingTrapGroups = new List<RuntimeRotatingTrapGroupSnapshot>();
@@ -358,13 +383,17 @@ public class LevelData : MonoBehaviour
     private void MergeChunk(
         ChunkData chunk,
         Vector2Int offset,
-        Dictionary<Vector2Int, TileType> tileMap,
+        Dictionary<Vector2Int, RuntimeTileState> tileMap,
         Dictionary<Vector2Int, RuntimeObjectState> objectMap)
     {
         for (int i = 0; i < chunk.Tiles.Count; i++)
         {
             ChunkTileData tile = chunk.Tiles[i];
-            tileMap[tile.position + offset] = tile.type;
+            tileMap[tile.position + offset] = new RuntimeTileState
+            {
+                type = tile.type,
+                rotateY90 = tile.rotateY90
+            };
         }
 
         for (int i = 0; i < chunk.Objects.Count; i++)
@@ -431,7 +460,7 @@ public class LevelData : MonoBehaviour
         entryCell = Vector2Int.zero;
         exitCell = Vector2Int.zero;
 
-        Dictionary<Vector2Int, TileType> tileMap = new Dictionary<Vector2Int, TileType>();
+        Dictionary<Vector2Int, RuntimeTileState> tileMap = new Dictionary<Vector2Int, RuntimeTileState>();
         Dictionary<Vector2Int, RuntimeObjectState> objectMap = new Dictionary<Vector2Int, RuntimeObjectState>();
 
         for (int i = 0; i < activeChunks.Count; i++)
@@ -452,15 +481,16 @@ public class LevelData : MonoBehaviour
     }
 
     private void ApplyMaps(
-        Dictionary<Vector2Int, TileType> tileMap,
+        Dictionary<Vector2Int, RuntimeTileState> tileMap,
         Dictionary<Vector2Int, RuntimeObjectState> objectMap)
     {
-        foreach (KeyValuePair<Vector2Int, TileType> pair in tileMap)
+        foreach (KeyValuePair<Vector2Int, RuntimeTileState> pair in tileMap)
         {
             tiles.Add(new TileEntry
             {
                 position = pair.Key,
-                type = pair.Value
+                type = pair.Value.type,
+                rotateY90 = pair.Value.rotateY90
             });
         }
 
@@ -570,6 +600,10 @@ public class LevelData : MonoBehaviour
 
     private PlacedChunk CreatePlacedChunk(ChunkData chunk, Vector2Int offset)
     {
+        Dictionary<string, float> waveDelaySteps = BuildMovingPlatformWaveStepMap(chunk);
+        Dictionary<MovingPlatformChunkData, float> resolvedWaveDelays = BuildResolvedWaveDelayMap(chunk, waveDelaySteps);
+        Dictionary<string, float> resolvedWavePeriods = BuildResolvedWavePeriodMap(chunk, resolvedWaveDelays);
+
         PlacedChunk placedChunk = new PlacedChunk
         {
             id = nextRuntimeChunkId++,
@@ -584,7 +618,11 @@ public class LevelData : MonoBehaviour
         for (int i = 0; i < chunk.Tiles.Count; i++)
         {
             ChunkTileData tile = chunk.Tiles[i];
-            placedChunk.tileStates[tile.position + offset] = tile.type;
+            placedChunk.tileStates[tile.position + offset] = new RuntimeTileState
+            {
+                type = tile.type,
+                rotateY90 = tile.rotateY90
+            };
         }
 
         for (int i = 0; i < chunk.Objects.Count; i++)
@@ -604,15 +642,46 @@ public class LevelData : MonoBehaviour
             {
                 id = nextMovingPlatformId++,
                 platformType = movingPlatform.platformType,
-                tileType = movingPlatform.tileType,
-                moveSpeed = movingPlatform.moveSpeed
+                useWaveController = movingPlatform.useWaveController,
+                waveKey = NormalizeWaveId(movingPlatform.waveId),
+                waveDelay = resolvedWaveDelays.TryGetValue(movingPlatform, out float resolvedWaveDelay) ? resolvedWaveDelay : 0f,
+                wavePeriod = resolvedWavePeriods.TryGetValue(NormalizeWaveId(movingPlatform.waveId), out float resolvedWavePeriod)
+                    ? resolvedWavePeriod
+                    : 0f
             };
 
-            for (int j = 0; j < movingPlatform.tileLocalCells.Count; j++)
-                snapshot.tileLocalCells.Add(movingPlatform.tileLocalCells[j]);
+            for (int j = 0; j < movingPlatform.tileCells.Count; j++)
+            {
+                MovingPlatformChunkData.TileLocalCellData tileCell = movingPlatform.tileCells[j];
+                if (tileCell == null)
+                    continue;
+
+                snapshot.tileLocalCells.Add(new RuntimeMovingPlatformSnapshot.TileLocalCellState
+                {
+                    position = tileCell.position,
+                    tileType = tileCell.tileType,
+                    rotation = tileCell.rotation,
+                    woodVariant = tileCell.woodVariant
+                });
+            }
 
             for (int j = 0; j < movingPlatform.pathCells.Count; j++)
-                snapshot.pathCells.Add(movingPlatform.pathCells[j] + offset);
+            {
+                MovingPlatformChunkData.PathCellData pathCell = movingPlatform.pathCells[j];
+                if (pathCell == null)
+                    continue;
+
+                snapshot.pathCells.Add(new RuntimeMovingPlatformSnapshot.PathCellState
+                {
+                    position = new Vector3(
+                        pathCell.position.x + offset.x,
+                        pathCell.position.y,
+                        pathCell.position.z + offset.y),
+                    moveSpeed = pathCell.moveSpeed,
+                    pauseAfter = pathCell.pauseAfter,
+                    pauseDuration = pathCell.pauseDuration
+                });
+            }
 
             placedChunk.movingPlatforms.Add(snapshot);
         }
@@ -673,15 +742,153 @@ public class LevelData : MonoBehaviour
         return placedChunk;
     }
 
+    private Dictionary<string, float> BuildMovingPlatformWaveStepMap(ChunkData chunk)
+    {
+        Dictionary<string, float> result = new Dictionary<string, float>();
+        if (chunk == null)
+            return result;
+
+        List<MovingPlatformWaveData> waveSettings = chunk.MovingPlatformWaves;
+        if (waveSettings == null)
+            return result;
+
+        for (int i = 0; i < waveSettings.Count; i++)
+        {
+            MovingPlatformWaveData waveSetting = waveSettings[i];
+            if (waveSetting == null)
+                continue;
+
+            string normalizedWaveId = NormalizeWaveId(waveSetting.waveId);
+            if (!result.ContainsKey(normalizedWaveId))
+                result.Add(normalizedWaveId, Mathf.Max(0f, waveSetting.delayStep));
+        }
+
+        return result;
+    }
+
+    private float ResolveWaveDelay(
+        MovingPlatformChunkData movingPlatform,
+        Dictionary<string, float> waveDelaySteps,
+        Dictionary<string, int> waveSequenceIndices)
+    {
+        if (movingPlatform == null || !movingPlatform.useWaveController)
+            return 0f;
+
+        if (movingPlatform.useCustomWaveDelay)
+            return Mathf.Max(0f, movingPlatform.waveDelay);
+
+        string normalizedWaveId = NormalizeWaveId(movingPlatform.waveId);
+        float delayStep = waveDelaySteps.TryGetValue(normalizedWaveId, out float configuredStep)
+            ? configuredStep
+            : 0.04f;
+
+        int sequenceIndex = waveSequenceIndices.TryGetValue(normalizedWaveId, out int currentIndex)
+            ? currentIndex
+            : 0;
+
+        waveSequenceIndices[normalizedWaveId] = sequenceIndex + 1;
+        return delayStep * sequenceIndex;
+    }
+
+    private Dictionary<MovingPlatformChunkData, float> BuildResolvedWaveDelayMap(
+        ChunkData chunk,
+        Dictionary<string, float> waveDelaySteps)
+    {
+        Dictionary<MovingPlatformChunkData, float> result = new Dictionary<MovingPlatformChunkData, float>();
+        if (chunk == null)
+            return result;
+
+        Dictionary<string, int> waveSequenceIndices = new Dictionary<string, int>();
+        List<MovingPlatformChunkData> movingPlatforms = chunk.MovingPlatforms;
+        if (movingPlatforms == null)
+            return result;
+
+        for (int i = 0; i < movingPlatforms.Count; i++)
+        {
+            MovingPlatformChunkData movingPlatform = movingPlatforms[i];
+            if (movingPlatform == null)
+                continue;
+
+            result[movingPlatform] = ResolveWaveDelay(movingPlatform, waveDelaySteps, waveSequenceIndices);
+        }
+
+        return result;
+    }
+
+    private Dictionary<string, float> BuildResolvedWavePeriodMap(
+        ChunkData chunk,
+        Dictionary<MovingPlatformChunkData, float> resolvedWaveDelays)
+    {
+        Dictionary<string, float> result = new Dictionary<string, float>();
+        if (chunk == null)
+            return result;
+
+        List<MovingPlatformChunkData> movingPlatforms = chunk.MovingPlatforms;
+        if (movingPlatforms == null)
+            return result;
+
+        for (int i = 0; i < movingPlatforms.Count; i++)
+        {
+            MovingPlatformChunkData movingPlatform = movingPlatforms[i];
+            if (movingPlatform == null || !movingPlatform.useWaveController || movingPlatform.platformType != MovingPlatformType.AutoLoop)
+                continue;
+
+            string normalizedWaveId = NormalizeWaveId(movingPlatform.waveId);
+            float waveDelay = resolvedWaveDelays.TryGetValue(movingPlatform, out float resolvedWaveDelay)
+                ? resolvedWaveDelay
+                : 0f;
+            float totalDuration = waveDelay + CalculateWaveMotionDuration(movingPlatform);
+
+            if (!result.TryGetValue(normalizedWaveId, out float currentPeriod) || totalDuration > currentPeriod)
+                result[normalizedWaveId] = totalDuration;
+        }
+
+        return result;
+    }
+
+    private float CalculateWaveMotionDuration(MovingPlatformChunkData movingPlatform)
+    {
+        if (movingPlatform == null || movingPlatform.pathCells == null || movingPlatform.pathCells.Count < 2)
+            return 0f;
+
+        float duration = 0f;
+        for (int i = 1; i < movingPlatform.pathCells.Count; i++)
+        {
+            MovingPlatformChunkData.PathCellData previousPathCell = movingPlatform.pathCells[i - 1];
+            MovingPlatformChunkData.PathCellData currentPathCell = movingPlatform.pathCells[i];
+            if (previousPathCell == null || currentPathCell == null)
+                continue;
+
+            float moveSpeed = Mathf.Max(0.01f, currentPathCell.moveSpeed);
+            duration += Vector3.Distance(previousPathCell.position, currentPathCell.position) / moveSpeed;
+
+            if (currentPathCell.pauseAfter)
+                duration += Mathf.Max(0f, currentPathCell.pauseDuration);
+        }
+
+        return duration;
+    }
+
+    private string NormalizeWaveId(string waveId)
+    {
+        return string.IsNullOrWhiteSpace(waveId) ? "wave" : waveId.Trim().ToLowerInvariant();
+    }
+
     private void MergePlacedChunk(
         PlacedChunk placedChunk,
-        Dictionary<Vector2Int, TileType> tileMap,
+        Dictionary<Vector2Int, RuntimeTileState> tileMap,
         Dictionary<Vector2Int, RuntimeObjectState> objectMap)
     {
-        foreach (KeyValuePair<Vector2Int, TileType> pair in placedChunk.tileStates)
+        foreach (KeyValuePair<Vector2Int, RuntimeTileState> pair in placedChunk.tileStates)
         {
-            if (pair.Value != TileType.Void)
-                tileMap[pair.Key] = pair.Value;
+            if (pair.Value.type != TileType.Void)
+            {
+                tileMap[pair.Key] = new RuntimeTileState
+                {
+                    type = pair.Value.type,
+                    rotateY90 = pair.Value.rotateY90
+                };
+            }
         }
 
         foreach (KeyValuePair<Vector2Int, RuntimeObjectState> pair in placedChunk.objectStates)
@@ -703,7 +910,11 @@ public class LevelData : MonoBehaviour
             if (tileType == TileType.Void)
                 placedChunk.tileStates.Remove(pos);
             else
-                placedChunk.tileStates[pos] = tileType;
+                placedChunk.tileStates[pos] = new RuntimeTileState
+                {
+                    type = tileType,
+                    rotateY90 = false
+                };
         }
 
         for (int i = tiles.Count - 1; i >= 0; i--)
@@ -714,7 +925,10 @@ public class LevelData : MonoBehaviour
             if (tileType == TileType.Void)
                 tiles.RemoveAt(i);
             else
+            {
                 tiles[i].type = tileType;
+                tiles[i].rotateY90 = false;
+            }
 
             return;
         }
@@ -724,7 +938,8 @@ public class LevelData : MonoBehaviour
             tiles.Add(new TileEntry
             {
                 position = pos,
-                type = tileType
+                type = tileType,
+                rotateY90 = false
             });
         }
     }
@@ -783,15 +998,16 @@ public class LevelData : MonoBehaviour
             id = placedChunk.id
         };
 
-        foreach (KeyValuePair<Vector2Int, TileType> pair in placedChunk.tileStates)
+        foreach (KeyValuePair<Vector2Int, RuntimeTileState> pair in placedChunk.tileStates)
         {
-            if (pair.Value == TileType.Void)
+            if (pair.Value.type == TileType.Void)
                 continue;
 
             snapshot.tiles.Add(new TileEntry
             {
                 position = pair.Key,
-                type = pair.Value
+                type = pair.Value.type,
+                rotateY90 = pair.Value.rotateY90
             });
         }
 
@@ -815,15 +1031,41 @@ public class LevelData : MonoBehaviour
             {
                 id = source.id,
                 platformType = source.platformType,
-                tileType = source.tileType,
-                moveSpeed = source.moveSpeed
+                useWaveController = source.useWaveController,
+                waveKey = source.waveKey,
+                waveDelay = source.waveDelay,
+                wavePeriod = source.wavePeriod
             };
 
             for (int j = 0; j < source.tileLocalCells.Count; j++)
-                movingPlatform.tileLocalCells.Add(source.tileLocalCells[j]);
+            {
+                RuntimeMovingPlatformSnapshot.TileLocalCellState tileCell = source.tileLocalCells[j];
+                if (tileCell == null)
+                    continue;
+
+                movingPlatform.tileLocalCells.Add(new RuntimeMovingPlatformSnapshot.TileLocalCellState
+                {
+                    position = tileCell.position,
+                    tileType = tileCell.tileType,
+                    rotation = tileCell.rotation,
+                    woodVariant = tileCell.woodVariant
+                });
+            }
 
             for (int j = 0; j < source.pathCells.Count; j++)
-                movingPlatform.pathCells.Add(source.pathCells[j]);
+            {
+                RuntimeMovingPlatformSnapshot.PathCellState pathCell = source.pathCells[j];
+                if (pathCell == null)
+                    continue;
+
+                movingPlatform.pathCells.Add(new RuntimeMovingPlatformSnapshot.PathCellState
+                {
+                    position = pathCell.position,
+                    moveSpeed = pathCell.moveSpeed,
+                    pauseAfter = pathCell.pauseAfter,
+                    pauseDuration = pathCell.pauseDuration
+                });
+            }
 
             snapshot.movingPlatforms.Add(movingPlatform);
         }

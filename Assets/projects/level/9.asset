@@ -18,43 +18,87 @@ MonoBehaviour:
   tiles:
   - position: {x: 0, y: -3}
     type: 0
+    rotateY90: 0
   - position: {x: -1, y: -3}
     type: 0
+    rotateY90: 0
   - position: {x: 1, y: -3}
     type: 0
+    rotateY90: 0
   - position: {x: 0, y: -2}
     type: 0
+    rotateY90: 0
   - position: {x: 0, y: -1}
     type: 0
+    rotateY90: 0
   - position: {x: 1, y: -1}
     type: 0
+    rotateY90: 0
   - position: {x: 2, y: -1}
     type: 0
+    rotateY90: 0
   - position: {x: 3, y: -1}
     type: 0
+    rotateY90: 0
   - position: {x: 3, y: 0}
     type: 0
+    rotateY90: 0
   - position: {x: 3, y: 1}
     type: 0
+    rotateY90: 0
   - position: {x: 3, y: 2}
     type: 0
+    rotateY90: 0
   - position: {x: 3, y: 3}
     type: 0
+    rotateY90: 0
   - position: {x: 1, y: 1}
     type: 0
+    rotateY90: 0
   - position: {x: 1, y: 3}
     type: 0
+    rotateY90: 0
   - position: {x: 2, y: 3}
     type: 0
+    rotateY90: 0
   - position: {x: 0, y: 3}
     type: 0
+    rotateY90: 0
   - position: {x: -1, y: 3}
     type: 0
+    rotateY90: 0
   - position: {x: -1, y: 2}
     type: 0
+    rotateY90: 0
   - position: {x: -1, y: 1}
     type: 0
+    rotateY90: 0
   - position: {x: 0, y: 4}
     type: 0
-  objects: []
+    rotateY90: 0
+  objects:
+  - position: {x: 1, y: 1}
+    type: 3
+    prefab: {fileID: 261352301514308849, guid: bface500af49fe44ea267b0bfddd043d, type: 3}
+  movingPlatforms: []
+  rotatingTrapGroups:
+  - name: Trap Group 1
+    prefab: {fileID: 1566550315554639210, guid: 721cf98dcf9b1b641adb10fdf05227a9, type: 3}
+    pivotPosition: {x: 1, y: 1, z: 1}
+    startAngle: 0
+    loop: 1
+    elements:
+    - name: Element
+      localPosition: {x: 1, y: 0, z: 0}
+    - name: Element 2
+      localPosition: {x: 2, y: 0, z: 0}
+    - name: Element 3
+      localPosition: {x: 1.5, y: 0, z: 0}
+    - name: Element 4
+      localPosition: {x: 0.5, y: 0, z: 0}
+    steps:
+    - actionType: 0
+      deltaAngle: -90
+      duration: 0.72
+      targetPosition: {x: 0, y: 0, z: 0}
   coordinatesCentered: 1
